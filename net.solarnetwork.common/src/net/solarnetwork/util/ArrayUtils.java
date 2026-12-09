@@ -47,11 +47,11 @@ public final class ArrayUtils {
 	}
 
 	/**
-	 * Grow an array to a minimum length, filling in any new elements with newly
-	 * allocated objects.
+	 * Adjust an array to a specific length, filling in any new elements with
+	 * newly allocated objects.
 	 *
 	 * <p>
-	 * This method can only lengthen an array of objects. After adjusting the
+	 * This method can shorten or lengthen an array of objects. After adjusting the
 	 * array length, any {@code null} element in the array will be initialized
 	 * to an object returned from {@code factory}, or if {@code factory} is not
 	 * provided a new instance of {@code itemClass} via
@@ -71,8 +71,8 @@ public final class ArrayUtils {
 	 *        the array item type
 	 * @param array
 	 *        the source array, or {@code null}
-	 * @param minLength
-	 *        the desired minimum length of the array; if less than zero will be
+	 * @param count
+	 *        the desired length of the array; if less than zero will be
 	 *        treated as zero
 	 * @param itemClass
 	 *        the class of array items
@@ -83,18 +83,18 @@ public final class ArrayUtils {
 	 *         {@code array} if no adjustment was necessary
 	 * @see #arrayOfLength(Object[], int, Class, Supplier)
 	 */
-	public static <T> T @Nullable [] arrayWithLength(T @Nullable [] array, int minLength,
+	public static <T> T @Nullable [] arrayWithLength(T @Nullable [] array, int count,
 			Class<T> itemClass, @Nullable ObjectFactory<? extends T> factory) {
-		return arrayOfLength(array, minLength, itemClass,
+		return arrayOfLength(array, count, itemClass,
 				factory != null ? (Supplier<T>) factory::getObject : null);
 	}
 
 	/**
-	 * Grow an array to a minimum length, filling in any new elements with newly
-	 * allocated objects.
+	 * Adjust an array to a specific length, filling in any new elements with
+	 * newly allocated objects.
 	 *
 	 * <p>
-	 * This method can only lengthen an array of objects. After adjusting the
+	 * This method can shorten or lengthen an array of objects. After adjusting the
 	 * array length, any {@code null} element in the array will be initialized
 	 * to an object returned from {@code factory}, or if {@code factory} is not
 	 * provided a new instance of {@code itemClass} via
@@ -114,7 +114,7 @@ public final class ArrayUtils {
 	 *        the array item type
 	 * @param array
 	 *        the source array, or {@code null}
-	 * @param minLength
+	 * @param count
 	 *        the desired length of the array; if less than zero will be treated
 	 *        as zero
 	 * @param itemClass
@@ -127,9 +127,9 @@ public final class ArrayUtils {
 	 * @since 1.3
 	 * @see #arrayOfLength(Object[], int, Class, boolean, Supplier)
 	 */
-	public static <T> T @Nullable [] arrayOfLength(T @Nullable [] array, int minLength,
+	public static <T> T @Nullable [] arrayOfLength(T @Nullable [] array, int count,
 			Class<T> itemClass, @Nullable Supplier<? extends T> factory) {
-		return arrayOfLength(array, minLength, itemClass, false, factory);
+		return arrayOfLength(array, count, itemClass, true, factory);
 	}
 
 	/**
@@ -280,7 +280,7 @@ public final class ArrayUtils {
 
 	/**
 	 * Copy an array.
-	 * 
+	 *
 	 * @param <T>
 	 *        the array type
 	 * @param array

@@ -105,7 +105,7 @@ public class ArrayUtilsTests {
 	@Test
 	public void adjustArrayLengthShorter_ignored() {
 		FooBean[] array = new FooBean[] { new FooBean(0), new FooBean(1) };
-		FooBean[] result = ArrayUtils.arrayWithLength(array, 1, FooBean.class, null);
+		FooBean[] result = ArrayUtils.arrayOfLength(array, 1, FooBean.class, false, null);
 		assertThat("Input array returned", result, sameInstance(array));
 	}
 
