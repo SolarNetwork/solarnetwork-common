@@ -30,6 +30,7 @@ import static net.solarnetwork.dao.jdbc.CommonSqlUtils.limitOffsetLiteral;
 import static net.solarnetwork.dao.jdbc.CommonSqlUtils.orderBySorts;
 import static net.solarnetwork.dao.jdbc.CommonSqlUtils.safeLikeValue;
 import static net.solarnetwork.dao.jdbc.CommonSqlUtils.whereArrayColContains;
+import static net.solarnetwork.dao.jdbc.CommonSqlUtils.whereArrayColOverlaps;
 import static net.solarnetwork.dao.jdbc.CommonSqlUtils.whereDateRange;
 import static net.solarnetwork.dao.jdbc.CommonSqlUtils.whereEqual;
 import static net.solarnetwork.dao.jdbc.CommonSqlUtils.whereLike;
@@ -54,7 +55,7 @@ import net.solarnetwork.domain.SortDescriptor;
  * Test cases for the {@link CommonSqlUtils} class.
  *
  * @author matt
- * @version 1.0
+ * @version 1.1
  */
 @SuppressWarnings("static-access")
 public class CommonSqlUtilsTests {
@@ -451,6 +452,60 @@ public class CommonSqlUtilsTests {
 		// THEN
 		and.then(result).as("Array parameter generated").isEqualTo(1);
 		and.then(buf).as("Array contains clause appended").hasToString("\tAND foo @> ?\n");
+	}
+
+	@Test
+	public void whereArrayColOverlaps_emptyColName() {
+		// GIVEN
+		final StringBuilder buf = new StringBuilder();
+
+		// THEN
+		// @formatter:off
+		and.thenThrownBy(() -> whereArrayColOverlaps(new Object[] { "a" }, "", buf))
+			.as("Empty column name rejected")
+			.isInstanceOf(IllegalArgumentException.class)
+			;
+		// @formatter:on
+		and.then(buf).as("Nothing appended").isEmpty();
+	}
+
+	@Test
+	public void whereArrayColOverlaps_null() {
+		// GIVEN
+		final StringBuilder buf = new StringBuilder();
+
+		// WHEN
+		final int result = whereArrayColOverlaps(null, "foo", buf);
+
+		// THEN
+		and.then(result).as("No parameters generated").isZero();
+		and.then(buf).as("Nothing appended").isEmpty();
+	}
+
+	@Test
+	public void whereArrayColOverlaps_empty() {
+		// GIVEN
+		final StringBuilder buf = new StringBuilder();
+
+		// WHEN
+		final int result = whereArrayColOverlaps(new Long[0], "foo", buf);
+
+		// THEN
+		and.then(result).as("No parameters generated").isZero();
+		and.then(buf).as("Nothing appended").isEmpty();
+	}
+
+	@Test
+	public void whereArrayColOverlaps_values() {
+		// GIVEN
+		final StringBuilder buf = new StringBuilder();
+
+		// WHEN
+		final int result = whereArrayColOverlaps(new Long[] { randomLong(), randomLong() }, "foo", buf);
+
+		// THEN
+		and.then(result).as("Array parameter generated").isEqualTo(1);
+		and.then(buf).as("Array contains clause appended").hasToString("\tAND foo && ?\n");
 	}
 
 	@Test

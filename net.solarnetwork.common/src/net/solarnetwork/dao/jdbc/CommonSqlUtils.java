@@ -37,7 +37,7 @@ import net.solarnetwork.domain.SortDescriptor;
  * Common SQL utilities for SolarNetwork.
  *
  * @author matt
- * @version 1.0
+ * @version 1.1
  * @since 4.60
  */
 public final class CommonSqlUtils {
@@ -198,6 +198,33 @@ public final class CommonSqlUtils {
 		requireNonEmptyArgument(colName, "colName");
 		if ( array != null && array.length > 0 ) {
 			buf.append("\tAND ").append(colName).append(" @> ?\n");
+			return 1;
+		}
+		return 0;
+	}
+
+	/**
+	 * Generate SQL {@literal WHERE} criteria for an array column overlap
+	 * clause.
+	 *
+	 * @param array
+	 *        the array value to match
+	 * @param colName
+	 *        the array SQL column name
+	 * @param buf
+	 *        the buffer to append the SQL to
+	 * @return the number of JDBC query parameters generated
+	 * @throws IllegalArgumentException
+	 *         if {@code colName} is {@code null} or empty
+	 * @see CommonJdbcUtils#prepareArrayParameter(Connection, PreparedStatement,
+	 *      int, String, Object[])
+	 * @since 1.1
+	 */
+	public static int whereArrayColOverlaps(Object @Nullable [] array, String colName,
+			StringBuilder buf) {
+		requireNonEmptyArgument(colName, "colName");
+		if ( array != null && array.length > 0 ) {
+			buf.append("\tAND ").append(colName).append(" && ?\n");
 			return 1;
 		}
 		return 0;
