@@ -8,8 +8,8 @@ Bundle-Version: 4.61.2
 Bundle-Vendor: SolarNetwork
 Bundle-RequiredExecutionEnvironment: JavaSE-17
 Export-Package: 
- net.solarnetwork.codec;version="2.16.0",
- net.solarnetwork.codec.jackson;version="1.7.0",
+ net.solarnetwork.codec;version="2.16.1",
+ net.solarnetwork.codec.jackson;version="1.7.1",
  net.solarnetwork.dao;version="3.7.0",
  net.solarnetwork.dao.jdbc;version="2.6.1",
  net.solarnetwork.domain;version="3.11.2",

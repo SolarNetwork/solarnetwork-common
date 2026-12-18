@@ -41,7 +41,7 @@ import tools.jackson.databind.module.SimpleModule;
  * Test cases for the {@link BasicSecurityPolicyDeserializer} class.
  *
  * @author matt
- * @version 1.0
+ * @version 1.1
  */
 public class BasicSecurityPolicyDeserializerTests {
 
@@ -156,6 +156,94 @@ public class BasicSecurityPolicyDeserializerTests {
 			.returns(Instant.ofEpochMilli(now), from(SecurityPolicy::getNotAfter))
 			.as("Refresh allowed parsed")
 			.returns(true, from(SecurityPolicy::getRefreshAllowed))
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void emptyAggregations_followedByOtherFields() throws IOException {
+		// GIVEN
+		final String json = """
+				{"aggregations": [], "nodeIds": [1], "sourceIds": ["a"]}
+				""";
+
+		// WHEN
+		SecurityPolicy result = mapper.readValue(json, SecurityPolicy.class);
+
+		// THEN
+		// @formatter:off
+		then(result)
+			.as("Empty aggregations ignored")
+			.returns(null, from(SecurityPolicy::getAggregations))
+			.as("Node IDs after empty aggregations parsed")
+			.returns(Set.of(1L), from(SecurityPolicy::getNodeIds))
+			.as("Source IDs after empty aggregations parsed")
+			.returns(Set.of("a"), from(SecurityPolicy::getSourceIds))
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void nullAggregations_followedByOtherFields() throws IOException {
+		// GIVEN
+		final String json = """
+				{"aggregations": null, "nodeIds": [1]}
+				""";
+
+		// WHEN
+		SecurityPolicy result = mapper.readValue(json, SecurityPolicy.class);
+
+		// THEN
+		// @formatter:off
+		then(result)
+			.as("Null aggregations ignored")
+			.returns(null, from(SecurityPolicy::getAggregations))
+			.as("Node IDs after null aggregations parsed")
+			.returns(Set.of(1L), from(SecurityPolicy::getNodeIds))
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void emptyLocationPrecisions_followedByOtherFields() throws IOException {
+		// GIVEN
+		final String json = """
+				{"locationPrecisions": [], "nodeIds": [1], "sourceIds": ["a"]}
+				""";
+
+		// WHEN
+		SecurityPolicy result = mapper.readValue(json, SecurityPolicy.class);
+
+		// THEN
+		// @formatter:off
+		then(result)
+			.as("Empty location precisions ignored")
+			.returns(null, from(SecurityPolicy::getLocationPrecisions))
+			.as("Node IDs after empty location precisions parsed")
+			.returns(Set.of(1L), from(SecurityPolicy::getNodeIds))
+			.as("Source IDs after empty location precisions parsed")
+			.returns(Set.of("a"), from(SecurityPolicy::getSourceIds))
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void nullMinLocationPrecision_followedByOtherFields() throws IOException {
+		// GIVEN
+		final String json = """
+				{"minLocationPrecision": null, "nodeIds": [1]}
+				""";
+
+		// WHEN
+		SecurityPolicy result = mapper.readValue(json, SecurityPolicy.class);
+
+		// THEN
+		// @formatter:off
+		then(result)
+			.as("Null min location precision ignored")
+			.returns(null, from(SecurityPolicy::getMinLocationPrecision))
+			.as("Node IDs after null min location precision parsed")
+			.returns(Set.of(1L), from(SecurityPolicy::getNodeIds))
 			;
 		// @formatter:on
 	}

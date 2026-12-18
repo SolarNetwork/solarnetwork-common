@@ -41,7 +41,7 @@ import tools.jackson.databind.SerializationContext;
  * Fields for {@link BasicSecurityPolicy} de/serialization.
  *
  * @author matt
- * @version 1.0
+ * @version 1.1
  * @since 4.13
  */
 public enum BasicSecurityPolicyField implements IndexedField {
@@ -138,10 +138,14 @@ public enum BasicSecurityPolicyField implements IndexedField {
 					}
 					return (!set.isEmpty() ? set : null);
 				}
+				return null;
 			}
 
 			case MinLocationPrecision: {
 				String s = parser.nextStringValue();
+				if ( s == null ) {
+					return null;
+				}
 				try {
 					return LocationPrecision.valueOf(s);
 				} catch ( IllegalArgumentException e ) {
@@ -155,6 +159,9 @@ public enum BasicSecurityPolicyField implements IndexedField {
 				if ( array != null && array.length > 0 ) {
 					Set<LocationPrecision> set = new LinkedHashSet<>();
 					for ( String s : array ) {
+						if ( s == null ) {
+							continue;
+						}
 						try {
 							set.add(LocationPrecision.valueOf(s));
 						} catch ( IllegalArgumentException e ) {
@@ -163,6 +170,7 @@ public enum BasicSecurityPolicyField implements IndexedField {
 					}
 					return (!set.isEmpty() ? set : null);
 				}
+				return null;
 			}
 
 			case SourceIds:
