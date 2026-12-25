@@ -24,11 +24,15 @@ package net.solarnetwork.codec.jackson.test;
 
 import static org.assertj.core.api.BDDAssertions.from;
 import static org.assertj.core.api.BDDAssertions.then;
+import static org.assertj.core.api.BDDAssertions.thenExceptionOfType;
 import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Map.Entry;
 import java.util.concurrent.TimeUnit;
 import org.junit.Test;
 import net.solarnetwork.codec.jackson.BasicInstructionDeserializer;
@@ -37,6 +41,7 @@ import net.solarnetwork.domain.BasicInstructionStatus;
 import net.solarnetwork.domain.Instruction;
 import net.solarnetwork.domain.InstructionStatus;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.exc.MismatchedInputException;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.module.SimpleModule;
 
@@ -44,7 +49,7 @@ import tools.jackson.databind.module.SimpleModule;
  * Test cases for the {@link BasicInstructionDeserializer} class.
  *
  * @author matt
- * @version 1.0
+ * @version 1.1
  */
 public class BasicInstructionDeserializerTests {
 
@@ -57,6 +62,13 @@ public class BasicInstructionDeserializerTests {
 			.of(2021, 8, 11, 16, 45, 2, (int) TimeUnit.MILLISECONDS.toNanos(345))
 			.toInstant(ZoneOffset.UTC);
 	private static final String TEST_STATUS_DATE_STRING = "2021-08-11 16:45:02.345Z";
+
+	/** A limit for documents that could make a parser run past their end. */
+	private static final long PARSE_TIMEOUT_MS = 5_000L;
+
+	/** JSON values that are not strings, to use in place of one. */
+	private static final String[] NOT_STRINGS = new String[] { "[]", "[[]]", "[\"foo\"]", "{}",
+			"{\"foo\" : [\"bar\"]}" };
 
 	private ObjectMapper createObjectMapper() {
 		SimpleModule mod = new SimpleModule("Test");
@@ -262,4 +274,338 @@ public class BasicInstructionDeserializerTests {
 		expected.addParameter("a", "b");
 		thenInstructionEquals("Instruction without params with result params", result, expected);
 	}
+
+	@Test
+	public void deserialize_paramsMap_notStrings() throws IOException {
+		// GIVEN
+		ObjectMapper mapper = createObjectMapper();
+
+		// @formatter:off
+		String json = """
+				{
+					"id" : 1,
+					"topic" : "Mock/Topic",
+					"instructionDate" : "%s",
+					"params" : {
+						"int" : 50,
+						"negative" : -1500,
+						"decimal" : 2.50,
+						"on" : true,
+						"off" : false,
+						"none" : null,
+						"text" : "bar"
+					}
+				}
+				""".formatted(TEST_DATE_STRING);
+		// @formatter:on
+
+		// WHEN
+		Instruction result = mapper.readValue(json, Instruction.class);
+
+		// THEN
+		BasicInstruction expected = new BasicInstruction(1L, "Mock/Topic", TEST_DATE, null);
+		expected.addParameter("int", "50");
+		expected.addParameter("negative", "-1500");
+		expected.addParameter("decimal", "2.50");
+		expected.addParameter("on", "true");
+		expected.addParameter("off", "false");
+		expected.addParameter("text", "bar");
+		thenInstructionEquals("Instruction with number and boolean params", result, expected);
+	}
+
+	@Test
+	public void deserialize_parametersList_notStrings() throws IOException {
+		// GIVEN
+		ObjectMapper mapper = createObjectMapper();
+
+		// @formatter:off
+		String json = """
+				{
+					"id" : 1,
+					"topic" : "Mock/Topic",
+					"instructionDate" : "%s",
+					"parameters" : [
+						{ "name" : "int", "value" : 50 },
+						{ "name" : "int", "value" : -1500 },
+						{ "name" : "decimal", "value" : 2.50 },
+						{ "name" : "on", "value" : true },
+						{ "name" : "off", "value" : false },
+						{ "name" : 1, "value" : "bar" }
+					]
+				}
+				""".formatted(TEST_DATE_STRING);
+		// @formatter:on
+
+		// WHEN
+		Instruction result = mapper.readValue(json, Instruction.class);
+
+		// THEN
+		BasicInstruction expected = new BasicInstruction(1L, "Mock/Topic", TEST_DATE, null);
+		expected.addParameter("int", "50");
+		expected.addParameter("int", "-1500");
+		expected.addParameter("decimal", "2.50");
+		expected.addParameter("on", "true");
+		expected.addParameter("off", "false");
+		expected.addParameter("1", "bar");
+		thenInstructionEquals("Instruction with number and boolean parameters", result, expected);
+	}
+
+	@Test
+	public void deserialize_parametersList_incomplete() throws IOException {
+		// GIVEN
+		ObjectMapper mapper = createObjectMapper();
+
+		// @formatter:off
+		String json = """
+				{
+					"id" : 1,
+					"topic" : "Mock/Topic",
+					"instructionDate" : "%s",
+					"parameters" : [
+						{ "name" : "foo", "value" : "1" },
+						{ "name" : "no-value" },
+						{ "name" : "null-value", "value" : null },
+						{ "value" : "no-name" },
+						{ },
+						null,
+						{ "name" : "bar", "value" : "2" }
+					]
+				}
+				""".formatted(TEST_DATE_STRING);
+		// @formatter:on
+
+		// WHEN
+		Instruction result = mapper.readValue(json, Instruction.class);
+
+		// THEN
+		BasicInstruction expected = new BasicInstruction(1L, "Mock/Topic", TEST_DATE, null);
+		expected.addParameter("foo", "1");
+		expected.addParameter("bar", "2");
+		thenInstructionEquals("Instruction with only the complete parameters", result, expected);
+	}
+
+	@Test
+	public void deserialize_parametersList_unknownProperties() throws IOException {
+		// GIVEN
+		ObjectMapper mapper = createObjectMapper();
+
+		// @formatter:off
+		String json = """
+				{
+					"id" : 1,
+					"topic" : "Mock/Topic",
+					"parameters" : [
+						{ "note" : { "value" : "x", "more" : [ { } ] }, "name" : "foo", "value" : "1" },
+						{ "name" : "bar", "note" : [ [ ] ], "value" : "2" }
+					],
+					"instructionDate" : "%s"
+				}
+				""".formatted(TEST_DATE_STRING);
+		// @formatter:on
+
+		// WHEN
+		Instruction result = mapper.readValue(json, Instruction.class);
+
+		// THEN
+		BasicInstruction expected = new BasicInstruction(1L, "Mock/Topic", TEST_DATE, null);
+		expected.addParameter("foo", "1");
+		expected.addParameter("bar", "2");
+		thenInstructionEquals("Instruction without the unknown parameter properties", result, expected);
+	}
+
+	@Test
+	public void deserialize_noParameters() throws IOException {
+		// GIVEN
+		ObjectMapper mapper = createObjectMapper();
+
+		for ( String value : new String[] { "null", "\"\"", "\" \"", "{}", "[]" } ) {
+			// @formatter:off
+			String json = """
+					{
+						"id" : 1,
+						"topic" : "Mock/Topic",
+						"params" : %s,
+						"instructionDate" : "%s"
+					}
+					""".formatted(value, TEST_DATE_STRING);
+			// @formatter:on
+
+			// WHEN
+			Instruction result = mapper.readValue(json, Instruction.class);
+
+			// THEN
+			BasicInstruction expected = new BasicInstruction(1L, "Mock/Topic", TEST_DATE, null);
+			thenInstructionEquals("Instruction with params " + value, result, expected);
+		}
+	}
+
+	@Test
+	public void deserialize_invalidParameters() {
+		// GIVEN
+		final ObjectMapper mapper = createObjectMapper();
+
+		final String notText = "An instruction parameter must be a string, number, or boolean.";
+		final String notObject = "Each instruction parameter in an array must be an object.";
+		final String notParameters = "Instruction parameters must be an object or an array.";
+
+		final Map<String, String> messages = new LinkedHashMap<>();
+		messages.put("{\"foo\" : {\"bar\" : \"1\"}}", notText);
+		messages.put("{\"foo\" : [\"1\", \"2\"]}", notText);
+		messages.put("{\"foo\" : []}", notText);
+		messages.put("[{\"name\" : \"foo\", \"value\" : {\"bar\" : \"1\"}}]", notText);
+		messages.put("[{\"name\" : \"foo\", \"value\" : [\"1\"]}]", notText);
+		messages.put("[{\"name\" : [\"foo\"], \"value\" : \"1\"}]", notText);
+		messages.put("[\"foo\"]", notObject);
+		messages.put("[1]", notObject);
+		messages.put("\"foo\"", notParameters);
+		messages.put("1", notParameters);
+		messages.put("true", notParameters);
+
+		for ( Entry<String, String> e : messages.entrySet() ) {
+			final String json = """
+					{"topic" : "Mock/Topic", "params" : %s}
+					""".formatted(e.getKey());
+
+			// @formatter:off
+			thenExceptionOfType(MismatchedInputException.class)
+				.as("Refused params %s", e.getKey())
+				// WHEN
+				.isThrownBy(() -> mapper.readValue(json, Instruction.class))
+				// THEN
+				.as("Problem with params %s described", e.getKey())
+				.withMessageContaining(e.getValue())
+				;
+			// @formatter:on
+		}
+	}
+
+	@Test(timeout = PARSE_TIMEOUT_MS)
+	public void deserialize_parametersList_ofArrays() {
+		// GIVEN
+		final ObjectMapper mapper = createObjectMapper();
+
+		for ( String value : new String[] { "[[]]", "[[\"foo\", \"1\"]]",
+				"[[{\"name\" : \"foo\", \"value\" : \"1\"}]]" } ) {
+			final String json = """
+					{"topic" : "Mock/Topic", "parameters" : %s}
+					""".formatted(value);
+
+			// @formatter:off
+			thenExceptionOfType(MismatchedInputException.class)
+				.as("Refused parameters %s", value)
+				// WHEN
+				.isThrownBy(() -> mapper.readValue(json, Instruction.class))
+				// THEN
+				.as("Problem with parameters %s described", value)
+				.withMessageContaining("Each instruction parameter in an array must be an object.")
+				;
+			// @formatter:on
+		}
+	}
+
+	@Test(timeout = PARSE_TIMEOUT_MS)
+	public void deserialize_topic_notString() throws IOException {
+		// GIVEN
+		ObjectMapper mapper = createObjectMapper();
+
+		for ( String value : NOT_STRINGS ) {
+			// @formatter:off
+			String last = """
+					{
+						"id" : 1,
+						"instructionDate" : "%s",
+						"params" : { "foo" : "bar" },
+						"topic" : %s
+					}
+					""".formatted(TEST_DATE_STRING, value);
+			String first = """
+					{
+						"topic" : %s,
+						"id" : 1,
+						"instructionDate" : "%s",
+						"params" : { "foo" : "bar" }
+					}
+					""".formatted(value, TEST_DATE_STRING);
+			// @formatter:on
+
+			for ( String json : new String[] { last, first } ) {
+				// WHEN
+				Instruction result = mapper.readValue(json, Instruction.class);
+
+				// THEN
+				BasicInstruction expected = new BasicInstruction(1L, null, TEST_DATE, null);
+				expected.addParameter("foo", "bar");
+				thenInstructionEquals("Instruction " + json, result, expected);
+			}
+		}
+	}
+
+	@Test(timeout = PARSE_TIMEOUT_MS)
+	public void deserialize_state_notString() throws IOException {
+		// GIVEN
+		ObjectMapper mapper = createObjectMapper();
+
+		for ( String value : NOT_STRINGS ) {
+			// @formatter:off
+			String last = """
+					{
+						"id" : 1,
+						"topic" : "Mock/Topic",
+						"instructionDate" : "%s",
+						"params" : { "foo" : "bar" },
+						"state" : %s
+					}
+					""".formatted(TEST_DATE_STRING, value);
+			String first = """
+					{
+						"state" : %s,
+						"id" : 1,
+						"topic" : "Mock/Topic",
+						"instructionDate" : "%s",
+						"params" : { "foo" : "bar" }
+					}
+					""".formatted(value, TEST_DATE_STRING);
+			// @formatter:on
+
+			for ( String json : new String[] { last, first } ) {
+				// WHEN
+				Instruction result = mapper.readValue(json, Instruction.class);
+
+				// THEN
+				BasicInstructionStatus status = new BasicInstructionStatus(1L,
+						InstructionStatus.InstructionState.Unknown, null);
+				BasicInstruction expected = new BasicInstruction(1L, "Mock/Topic", TEST_DATE, status);
+				expected.addParameter("foo", "bar");
+				thenInstructionEquals("Instruction " + json, result, expected);
+			}
+		}
+	}
+
+	@Test
+	public void deserialize_array() throws IOException {
+		// GIVEN
+		ObjectMapper mapper = createObjectMapper();
+
+		// @formatter:off
+		String json = """
+				[
+					{"topic" : "SetControlParameter", "params" : {"/battery/rate" : -1500}},
+					{"topic" : "SetControlParameter", "params" : {"/grid/target" : "-1250"}}
+				]
+				""";
+		// @formatter:on
+
+		// WHEN
+		Instruction[] result = mapper.readValue(json, Instruction[].class);
+
+		// THEN
+		// @formatter:off
+		then(result)
+			.as("Params of all instructions parsed")
+			.extracting(Instruction::getParameterMap)
+			.containsExactly(Map.of("/battery/rate", "-1500"), Map.of("/grid/target", "-1250"))
+			;
+		// @formatter:on
+	}
+
 }

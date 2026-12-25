@@ -46,7 +46,7 @@ import net.solarnetwork.domain.InstructionStatus;
  * Test cases for the {@link BasicInstructionStatusDeserializer} class.
  *
  * @author matt
- * @version 1.2
+ * @version 1.3
  */
 public class BasicInstructionStatusDeserializerTests {
 
@@ -54,6 +54,13 @@ public class BasicInstructionStatusDeserializerTests {
 			.of(2021, 8, 11, 16, 45, 2, (int) TimeUnit.MILLISECONDS.toNanos(345))
 			.toInstant(ZoneOffset.UTC);
 	private static final String TEST_STATUS_DATE_STRING = "2021-08-11 16:45:02.345Z";
+
+	/** A limit for documents that could make a parser run past their end. */
+	private static final long PARSE_TIMEOUT_MS = 5_000L;
+
+	/** JSON values that are not strings, to use in place of one. */
+	private static final String[] NOT_STRINGS = new String[] { "[]", "[[]]", "[\"foo\"]", "{}",
+			"{\"foo\" : [\"bar\"]}" };
 
 	private ObjectMapper createObjectMapper() {
 		ObjectMapper m = new ObjectMapper();
@@ -260,6 +267,41 @@ public class BasicInstructionStatusDeserializerTests {
 				InstructionStatus.InstructionState.Completed, TEST_STATUS_DATE,
 				Collections.singletonMap("status", "bar"));
 		assertInstructionStatusEquals("Status with result params", result, expected);
+	}
+
+	@Test(timeout = PARSE_TIMEOUT_MS)
+	public void deserialize_state_notString() throws IOException {
+		// GIVEN
+		ObjectMapper mapper = createObjectMapper();
+
+		for ( String value : NOT_STRINGS ) {
+			// @formatter:off
+			String last = """
+					{
+						"instructionId" : 1,
+						"statusDate" : "%s",
+						"state" : %s
+					}
+					""".formatted(TEST_STATUS_DATE_STRING, value);
+			String first = """
+					{
+						"state" : %s,
+						"instructionId" : 1,
+						"statusDate" : "%s"
+					}
+					""".formatted(value, TEST_STATUS_DATE_STRING);
+			// @formatter:on
+
+			for ( String json : new String[] { last, first } ) {
+				// WHEN
+				InstructionStatus result = mapper.readValue(json, InstructionStatus.class);
+
+				// THEN
+				BasicInstructionStatus expected = new BasicInstructionStatus(1L,
+						InstructionStatus.InstructionState.Unknown, TEST_STATUS_DATE);
+				assertInstructionStatusEquals("Status " + json, result, expected);
+			}
+		}
 	}
 
 }

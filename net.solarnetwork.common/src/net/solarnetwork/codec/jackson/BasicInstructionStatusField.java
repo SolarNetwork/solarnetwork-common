@@ -39,7 +39,7 @@ import tools.jackson.databind.SerializationContext;
  * Fields for {@link BasicInstructionStatus} de/serialization.
  *
  * @author matt
- * @version 1.0
+ * @version 1.1
  * @since 4.13
  */
 public enum BasicInstructionStatusField implements IndexedField {
@@ -96,6 +96,8 @@ public enum BasicInstructionStatusField implements IndexedField {
 				try {
 					return InstructionStatus.InstructionState.valueOf(parser.nextStringValue());
 				} catch ( Exception e ) {
+					// skip an object or array, to continue with the next property
+					parser.skipChildren();
 					return InstructionStatus.InstructionState.Unknown;
 				}
 

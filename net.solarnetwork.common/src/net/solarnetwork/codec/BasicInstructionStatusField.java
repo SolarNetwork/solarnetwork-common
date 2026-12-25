@@ -40,7 +40,7 @@ import net.solarnetwork.domain.InstructionStatus;
  * Fields for {@link BasicInstructionStatus} de/serialization.
  *
  * @author matt
- * @version 1.2
+ * @version 1.3
  * @since 2.0
  */
 public enum BasicInstructionStatusField implements IndexedField {
@@ -97,6 +97,8 @@ public enum BasicInstructionStatusField implements IndexedField {
 				try {
 					return InstructionStatus.InstructionState.valueOf(parser.nextTextValue());
 				} catch ( Exception e ) {
+					// skip an object or array, to continue with the next property
+					parser.skipChildren();
 					return InstructionStatus.InstructionState.Unknown;
 				}
 

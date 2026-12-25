@@ -39,12 +39,13 @@ import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;
 import tools.jackson.databind.DeserializationContext;
 import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.exc.MismatchedInputException;
 
 /**
  * Fields for {@link BasicInstruction} de/serialization.
  *
  * @author matt
- * @version 1.0
+ * @version 1.1
  * @since 4.13
  */
 public enum BasicInstructionField implements IndexedField {
@@ -99,8 +100,12 @@ public enum BasicInstructionField implements IndexedField {
 				parser.nextToken();
 				return parser.getLongValue();
 
-			case Topic:
-				return parser.nextStringValue();
+			case Topic: {
+				final String topic = parser.nextStringValue();
+				// skip an object or array, to continue with the next property
+				parser.skipChildren();
+				return topic;
+			}
 
 			case InstructionDate:
 				parser.nextToken();
@@ -155,6 +160,26 @@ public enum BasicInstructionField implements IndexedField {
 		}
 	}
 
+	/**
+	 * Parse instruction parameters.
+	 *
+	 * <p>
+	 * The parameters can be an object of names and values, or an array of
+	 * objects with {@code name} and {@code value} properties. Values that are
+	 * numbers or booleans are kept as text, and a parameter without a name or a
+	 * value is left out.
+	 * </p>
+	 *
+	 * @param p
+	 *        the parser
+	 * @param ctxt
+	 *        the context
+	 * @return the parameters, or {@code null} if there are none
+	 * @throws MismatchedInputException
+	 *         if the parameters are neither an object nor an array, an array
+	 *         element is not an object, or a name or value is an object or
+	 *         array
+	 */
 	private static @Nullable Map<String, List<String>> parseParameters(JsonParser p,
 			DeserializationContext ctxt) throws JacksonException {
 		JsonToken t = p.nextToken();
@@ -165,8 +190,15 @@ public enum BasicInstructionField implements IndexedField {
 			case START_OBJECT:
 				return parseParameterMap(p, ctxt);
 
-			default:
+			case VALUE_NULL:
 				return null;
+
+			default:
+				if ( t == JsonToken.VALUE_STRING && p.getString().isBlank() ) {
+					return null;
+				}
+				throw MismatchedInputException.from(p, Map.class,
+						"Instruction parameters must be an object or an array.");
 		}
 	}
 
@@ -175,26 +207,34 @@ public enum BasicInstructionField implements IndexedField {
 		assert p.currentToken() == JsonToken.START_ARRAY;
 		Map<String, List<String>> result = new LinkedHashMap<>(8);
 		JsonToken t = null;
-		String paramName = null;
-		String paramValue = null;
 		while ( (t = p.nextToken()) != JsonToken.END_ARRAY ) {
-			if ( t == JsonToken.START_OBJECT ) {
-				String f;
-				while ( (f = p.nextName()) != null ) {
-					String v = p.nextStringValue();
-					switch (f) {
-						case "name":
-							paramName = v;
-							break;
+			if ( t == JsonToken.VALUE_NULL ) {
+				continue;
+			} else if ( t != JsonToken.START_OBJECT ) {
+				throw MismatchedInputException.from(p, Map.class,
+						"Each instruction parameter in an array must be an object.");
+			}
+			String paramName = null;
+			String paramValue = null;
+			String f;
+			while ( (f = p.nextName()) != null ) {
+				switch (f) {
+					case "name":
+						paramName = parseParameterText(p);
+						break;
 
-						case "value":
-							paramValue = v;
-							break;
-					}
+					case "value":
+						paramValue = parseParameterText(p);
+						break;
+
+					default:
+						// not a known property
+						p.nextToken();
+						p.skipChildren();
 				}
-				if ( paramName != null && paramValue != null ) {
-					result.computeIfAbsent(paramName, k -> new ArrayList<>(1)).add(paramValue);
-				}
+			}
+			if ( paramName != null && paramValue != null ) {
+				result.computeIfAbsent(paramName, k -> new ArrayList<>(1)).add(paramValue);
 			}
 		}
 		return result;
@@ -206,12 +246,30 @@ public enum BasicInstructionField implements IndexedField {
 		Map<String, List<String>> result = new LinkedHashMap<>(8);
 		String f;
 		while ( (f = p.nextName()) != null ) {
-			String s = p.nextStringValue();
+			String s = parseParameterText(p);
 			if ( s != null ) {
 				result.computeIfAbsent(f, k -> new ArrayList<>(1)).add(s);
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * Parse the next value as the text of a parameter name or value.
+	 *
+	 * @param p
+	 *        the parser
+	 * @return the text, which for a number or boolean is how it is written in
+	 *         JSON, or {@code null} if the value is {@code null}
+	 * @throws MismatchedInputException
+	 *         if the value is an object or array
+	 */
+	private static @Nullable String parseParameterText(JsonParser p) throws JacksonException {
+		if ( p.nextToken().isStructStart() ) {
+			throw MismatchedInputException.from(p, String.class,
+					"An instruction parameter must be a string, number, or boolean.");
+		}
+		return p.getValueAsString();
 	}
 
 	private void writeParameters(Map<String, List<String>> value, JsonGenerator generator,
