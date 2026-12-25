@@ -24,7 +24,13 @@ package net.solarnetwork.codec.test;
 
 import static java.lang.String.format;
 import static java.time.Instant.ofEpochMilli;
+import static net.solarnetwork.domain.datum.DatumProperties.propertiesOf;
 import static net.solarnetwork.util.NumberUtils.decimalArray;
+import static org.assertj.core.api.BDDAssertions.from;
+import static org.assertj.core.api.BDDAssertions.then;
+import static org.assertj.core.api.BDDAssertions.thenExceptionOfType;
+import static org.assertj.core.api.BDDAssertions.thenObject;
+import static org.assertj.core.api.BDDAssertions.tuple;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.arrayContaining;
 import static org.hamcrest.Matchers.containsInAnyOrder;
@@ -46,6 +52,7 @@ import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 import org.junit.Before;
 import org.junit.Test;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import net.solarnetwork.codec.BasicObjectDatumStreamDataSetDeserializer;
@@ -61,9 +68,21 @@ import net.solarnetwork.util.ClassUtils;
  * Test cases for the {@link BasicObjectDatumStreamDataSetDeserializer} class.
  *
  * @author matt
- * @version 1.2
+ * @version 1.3
  */
 public class BasicObjectDatumStreamDataSetDeserializerTests {
+
+	/** A limit for documents that could make a parser run past their end. */
+	private static final long PARSE_TIMEOUT_MS = 5_000L;
+
+	/** Metadata of one stream, with one property of each type. */
+	private static final String TEST_META = """
+			"meta":[{"streamId":"5514f762-2361-4ec2-98ab-7e96807b3255","zone":"Pacific/Auckland",\
+			"kind":"n","objectId":123,"sourceId":"test/source","i":["a"],"a":["b"],"s":["c"]}]""";
+
+	/** A datum for the stream in {@link #TEST_META}. */
+	private static final String TEST_DATUM = """
+			[0,1651197120000,1.23,3.45,"foo","bar"]""";
 
 	private ObjectMapper mapper;
 
@@ -489,6 +508,167 @@ public class BasicObjectDatumStreamDataSetDeserializerTests {
 		assertThat("Datum status values", d.getProperties().getStatus(),
 				is(arrayContaining("Nominal", "S1")));
 		assertThat("Datum tag values", d.getProperties().getTags(), is(arrayContaining("active")));
+	}
+
+	private void thenTestDatumParsed(ObjectDatumStreamDataSet<StreamDatum> result) {
+		// @formatter:off
+		then(result)
+			.as("Test datum parsed")
+			.extracting(StreamDatum::getTimestamp, StreamDatum::getProperties)
+			.containsExactly(tuple(ofEpochMilli(1651197120000L),
+					propertiesOf(decimalArray("1.23"), decimalArray("3.45"), new String[] {"foo"},
+							new String[] {"bar"})))
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void oneStream_resultCounts() throws IOException {
+		// GIVEN
+		String json = "{\"returnedResultCount\":1,\"startingOffset\":2,\"totalResultCount\":3,"
+				+ TEST_META + ",\"data\":[" + TEST_DATUM + "]}";
+
+		// WHEN
+		@SuppressWarnings("unchecked")
+		ObjectDatumStreamDataSet<StreamDatum> result = mapper.readValue(json,
+				ObjectDatumStreamDataSet.class);
+
+		// THEN
+		// @formatter:off
+		thenObject(result)
+			.as("Returned result count parsed")
+			.returns(1, from(ObjectDatumStreamDataSet::getReturnedResultCount))
+			.as("Starting offset parsed")
+			.returns(2, from(ObjectDatumStreamDataSet::getStartingOffset))
+			.as("Total result count parsed")
+			.returns(3L, from(ObjectDatumStreamDataSet::getTotalResultCount))
+			;
+		// @formatter:on
+		thenTestDatumParsed(result);
+	}
+
+	@Test
+	public void nullProperties() throws IOException {
+		// GIVEN
+		String json = """
+				{"returnedResultCount":null,"startingOffset":null,"totalResultCount":null,\
+				"meta":null,"data":null}""";
+
+		// WHEN
+		@SuppressWarnings("unchecked")
+		ObjectDatumStreamDataSet<StreamDatum> result = mapper.readValue(json,
+				ObjectDatumStreamDataSet.class);
+
+		// THEN
+		// @formatter:off
+		thenObject(result)
+			.as("Returned result count not available")
+			.returns(null, from(ObjectDatumStreamDataSet::getReturnedResultCount))
+			.as("Starting offset not available")
+			.returns(null, from(ObjectDatumStreamDataSet::getStartingOffset))
+			.as("Total result count not available")
+			.returns(null, from(ObjectDatumStreamDataSet::getTotalResultCount))
+			.as("Result metadata is empty")
+			.returns(true, from(r -> r.metadataStreamIds().isEmpty()))
+			;
+		then(result)
+			.as("Result data is empty")
+			.isEmpty()
+			;
+		// @formatter:on
+	}
+
+	@Test(timeout = PARSE_TIMEOUT_MS)
+	public void oneStream_unknownProperties() throws IOException {
+		// GIVEN
+		String json = "{\"success\":true,\"foo\":{\"meta\":[],\"data\":[[1]]},\"bar\":[{\"data\":1},[]],"
+				+ TEST_META + ",\"bam\":{},\"data\":[" + TEST_DATUM + "],\"baz\":[[{}]]}";
+
+		// WHEN
+		@SuppressWarnings("unchecked")
+		ObjectDatumStreamDataSet<StreamDatum> result = mapper.readValue(json,
+				ObjectDatumStreamDataSet.class);
+
+		// THEN
+		thenTestDatumParsed(result);
+	}
+
+	private void thenRefused(String message, String json) {
+		// @formatter:off
+		thenExceptionOfType(JsonProcessingException.class)
+			.as("Refused %s", json)
+			.isThrownBy(() -> mapper.readValue(json, ObjectDatumStreamDataSet.class))
+			.as("Problem with %s described", json)
+			.withMessageContaining(message)
+			;
+		// @formatter:on
+	}
+
+	private void thenDatumRefused(String message, String... datum) {
+		for ( String d : datum ) {
+			thenRefused(message, "{" + TEST_META + ",\"data\":[" + d + "," + TEST_DATUM + "]}");
+		}
+	}
+
+	@Test(timeout = PARSE_TIMEOUT_MS)
+	public void datum_notArray() {
+		for ( String value : new String[] { "96", "null", "true", "\"foo\"", "{}",
+				"{\"foo\":[0,1]}" } ) {
+			for ( String data : new String[] { "[%1$s]", "[%1$s,%2$s]", "[%2$s,%1$s]",
+					"[%2$s,%1$s,%2$s]" } ) {
+				thenRefused("Unable to parse StreamDatum (not an array)",
+						"{" + TEST_META + ",\"data\":" + data.formatted(value, TEST_DATUM) + "}");
+			}
+		}
+	}
+
+	@Test(timeout = PARSE_TIMEOUT_MS)
+	public void datum_missingMetadata() {
+		thenDatumRefused("Unable to parse StreamDatum (no metadata index)", "[]");
+		thenDatumRefused("Missing metadata index -1", "[-1,1000,1,2,\"s\"]");
+		thenDatumRefused("Missing metadata index 1", "[1,1000,1,2,\"s\"]");
+	}
+
+	@Test(timeout = PARSE_TIMEOUT_MS)
+	public void datum_moreThanTwoTimestamps() {
+		thenDatumRefused("Unable to parse StreamDatum (more than 2 timestamps)",
+				"[0,[1000,2000,3000],[0,2,0,1],[0,3,4],\"s\"]");
+	}
+
+	@Test(timeout = PARSE_TIMEOUT_MS)
+	public void datum_statisticsWithoutEndTimestamp() {
+		thenDatumRefused("Unable to parse StreamDatum (statistics without end timestamp)",
+				"[0,1000,[1,2,0,1],2,\"s\"]", "[0,1000,1,[2,3,4],\"s\"]");
+	}
+
+	@Test(timeout = PARSE_TIMEOUT_MS)
+	public void datum_statusOrTagNotString() {
+		thenDatumRefused("Unable to parse StreamDatum (status or tag not a string)",
+				"[0,1000,1,2,[\"s\"]]", "[0,1000,1,2,{\"s\":\"t\"}]", "[0,1000,1,2,\"s\",[\"t\"]]",
+				"[0,1000,1,2,\"s\",[]]", "[0,1000,1,2,\"s\",{\"t\":\"u\"}]");
+	}
+
+	@Test(timeout = PARSE_TIMEOUT_MS)
+	public void meta_malformed() {
+		for ( String json : new String[] { "{\"meta\":{},\"data\":[]}", "{\"meta\":\"foo\"}" } ) {
+			thenRefused("Unable to parse ObjectDatumStreamDataSet (meta not an array)", json);
+		}
+		for ( String json : new String[] { "{\"meta\":[null],\"data\":[]}", "{\"meta\":[[]]}" } ) {
+			thenRefused("Unable to parse ObjectDatumStreamMetadata (not an object)", json);
+		}
+	}
+
+	@Test(timeout = PARSE_TIMEOUT_MS)
+	public void data_notArray() {
+		for ( String json : new String[] { "{\"data\":{}}", "{\"data\":{\"meta\":[],\"data\":[]}}",
+				"{\"data\":1}" } ) {
+			thenRefused("Unable to parse ObjectDatumStreamDataSet (data not an array)", json);
+		}
+	}
+
+	@Test(timeout = PARSE_TIMEOUT_MS)
+	public void notObject() {
+		thenRefused("Unable to parse ObjectDatumStreamDataSet (not an object)", "[]");
 	}
 
 }
