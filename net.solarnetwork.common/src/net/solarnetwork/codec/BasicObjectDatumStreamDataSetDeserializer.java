@@ -61,7 +61,7 @@ import net.solarnetwork.domain.datum.StreamDatum;
  * </p>
  *
  * @author matt
- * @version 1.1
+ * @version 1.2
  * @since 2.4
  */
 public class BasicObjectDatumStreamDataSetDeserializer
@@ -93,25 +93,35 @@ public class BasicObjectDatumStreamDataSetDeserializer
 			Long totalResultCount = null;
 			final List<ObjectDatumStreamMetadata> metadatas = new ArrayList<>(4);
 			final List<StreamDatum> data = new ArrayList<>();
-			while ( (t = p.nextToken()) != JsonToken.END_OBJECT ) {
-				if ( RETURNED_RESULT_COUNT_FIELD_NAME.toString().equals(p.currentName()) ) {
-					returnedResultCount = p.getIntValue();
-				} else if ( STARTING_OFFSET_FIELD_NAME.toString().equals(p.currentName()) ) {
-					startingOffset = p.getIntValue();
-				} else if ( TOTAL_RESULT_COUNT_FIELD_NAME.toString().equals(p.currentName()) ) {
-					totalResultCount = p.getLongValue();
-				} else if ( META_FIELD_NAME.toString().equals(p.currentName()) ) {
-					if ( p.nextToken() == JsonToken.START_ARRAY ) {
+			String f;
+			while ( (f = p.nextFieldName()) != null ) {
+				t = p.nextToken();
+				if ( RETURNED_RESULT_COUNT_FIELD_NAME.toString().equals(f) ) {
+					returnedResultCount = (t == JsonToken.VALUE_NULL ? null : p.getIntValue());
+				} else if ( STARTING_OFFSET_FIELD_NAME.toString().equals(f) ) {
+					startingOffset = (t == JsonToken.VALUE_NULL ? null : p.getIntValue());
+				} else if ( TOTAL_RESULT_COUNT_FIELD_NAME.toString().equals(f) ) {
+					totalResultCount = (t == JsonToken.VALUE_NULL ? null : p.getLongValue());
+				} else if ( META_FIELD_NAME.toString().equals(f) ) {
+					if ( t == JsonToken.START_ARRAY ) {
 						for ( t = p.nextToken(); t != null
 								&& t != JsonToken.END_ARRAY; t = p.nextToken() ) {
 							ObjectDatumStreamMetadata meta = BasicObjectDatumStreamMetadataDeserializer.INSTANCE
 									.deserialize(p, ctxt);
+							if ( meta == null ) {
+								throw malformed(p, ObjectDatumStreamMetadata.class, "not an object");
+							}
 							metadatas.add(meta);
 						}
+					} else if ( t != JsonToken.VALUE_NULL ) {
+						throw malformed(p, ObjectDatumStreamDataSet.class, "meta not an array");
 					}
-				} else if ( DATA_FIELD_NAME.toString().equals(p.currentName()) ) {
-					if ( p.nextToken() == JsonToken.START_ARRAY ) {
-						while ( p.nextToken() == JsonToken.START_ARRAY ) {
+				} else if ( DATA_FIELD_NAME.toString().equals(f) ) {
+					if ( t == JsonToken.START_ARRAY ) {
+						while ( (t = p.nextToken()) != JsonToken.END_ARRAY ) {
+							if ( t != JsonToken.START_ARRAY ) {
+								throw malformed(p, StreamDatum.class, "not an array");
+							}
 							int i = -2;
 							ObjectDatumStreamMetadata meta = null;
 							long ts = 0;
@@ -138,7 +148,7 @@ public class BasicObjectDatumStreamDataSetDeserializer
 									&& t != JsonToken.END_ARRAY; t = p.nextToken(), i++ ) {
 								if ( i == -2 ) {
 									int idx = p.getIntValue();
-									if ( idx >= metadatas.size() ) {
+									if ( idx < 0 || idx >= metadatas.size() ) {
 										throw new JsonParseException(p,
 												format("Missing metadata index %d", idx));
 									}
@@ -168,6 +178,10 @@ public class BasicObjectDatumStreamDataSetDeserializer
 											tsEnd = 0;
 										}
 										t = p.nextToken(); // consume end array
+										if ( t != JsonToken.END_ARRAY ) {
+											throw malformed(p, StreamDatum.class,
+													"more than 2 timestamps");
+										}
 										iStats = new BigDecimal[iLen][];
 										aStats = new BigDecimal[aLen][];
 									} else {
@@ -175,6 +189,10 @@ public class BasicObjectDatumStreamDataSetDeserializer
 									}
 								} else if ( iLen > 0 && i < aStart ) {
 									if ( t == JsonToken.START_ARRAY ) {
+										if ( iStats == null ) {
+											throw malformed(p, StreamDatum.class,
+													"statistics without end timestamp");
+										}
 										BigDecimal[] stats = new BigDecimal[4];
 										iStats[i] = stats;
 										int j = 0;
@@ -195,6 +213,10 @@ public class BasicObjectDatumStreamDataSetDeserializer
 									}
 								} else if ( aLen > 0 && i < sStart ) {
 									if ( t == JsonToken.START_ARRAY ) {
+										if ( aStats == null ) {
+											throw malformed(p, StreamDatum.class,
+													"statistics without end timestamp");
+										}
 										BigDecimal[] stats = new BigDecimal[3];
 										aStats[i - aStart] = stats;
 										int j = 0;
@@ -213,6 +235,8 @@ public class BasicObjectDatumStreamDataSetDeserializer
 										aData[i - aStart] = (t == JsonToken.VALUE_NULL ? null
 												: p.getDecimalValue());
 									}
+								} else if ( t.isStructStart() ) {
+									throw malformed(p, StreamDatum.class, "status or tag not a string");
 								} else if ( sLen > 0 && i < tStart ) {
 									sData[i - sStart] = (t == JsonToken.VALUE_NULL ? null : p.getText());
 								} else if ( t == JsonToken.VALUE_STRING ) {
@@ -221,6 +245,9 @@ public class BasicObjectDatumStreamDataSetDeserializer
 									}
 									tags.add(p.getText());
 								}
+							}
+							if ( meta == null ) {
+								throw malformed(p, StreamDatum.class, "no metadata index");
 							}
 							if ( tsEnd > -1 ) {
 								data.add(new BasicAggregateStreamDatum(meta.getStreamId(),
@@ -237,13 +264,34 @@ public class BasicObjectDatumStreamDataSetDeserializer
 														: null)));
 							}
 						}
+					} else if ( t != JsonToken.VALUE_NULL ) {
+						throw malformed(p, ObjectDatumStreamDataSet.class, "data not an array");
 					}
+				} else {
+					// not a known property
+					p.skipChildren();
 				}
 			}
 			return BasicObjectDatumStreamDataSet.dataSet(metadatas, data, totalResultCount,
 					startingOffset, returnedResultCount);
 		}
-		throw new JsonParseException(p, "Unable to parse StreamDatum (not an array)");
+		throw malformed(p, ObjectDatumStreamDataSet.class, "not an object");
+	}
+
+	/**
+	 * Create an exception for malformed content.
+	 *
+	 * @param p
+	 *        the parser
+	 * @param type
+	 *        the type that could not be parsed
+	 * @param reason
+	 *        the reason why
+	 * @return the exception
+	 */
+	private static JsonParseException malformed(JsonParser p, Class<?> type, String reason) {
+		return new JsonParseException(p,
+				format("Unable to parse %s (%s)", type.getSimpleName(), reason));
 	}
 
 }
