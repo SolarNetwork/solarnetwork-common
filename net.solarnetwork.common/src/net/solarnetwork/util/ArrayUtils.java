@@ -51,10 +51,10 @@ public final class ArrayUtils {
 	 * newly allocated objects.
 	 *
 	 * <p>
-	 * This method can shorten or lengthen an array of objects. After adjusting the
-	 * array length, any {@code null} element in the array will be initialized
-	 * to an object returned from {@code factory}, or if {@code factory} is not
-	 * provided a new instance of {@code itemClass} via
+	 * This method can shorten or lengthen an array of objects. After adjusting
+	 * the array length, any {@code null} element in the array will be
+	 * initialized to an object returned from {@code factory}, or if
+	 * {@code factory} is not provided a new instance of {@code itemClass} via
 	 * {@link Class#newInstance()}. The {@link ObjectFactory#getObject()} method
 	 * (or class constructor if no {@code factory} provided) will be called for
 	 * <b>each</b> {@code null} array index.
@@ -72,8 +72,8 @@ public final class ArrayUtils {
 	 * @param array
 	 *        the source array, or {@code null}
 	 * @param count
-	 *        the desired length of the array; if less than zero will be
-	 *        treated as zero
+	 *        the desired length of the array; if less than zero will be treated
+	 *        as zero
 	 * @param itemClass
 	 *        the class of array items
 	 * @param factory
@@ -83,8 +83,8 @@ public final class ArrayUtils {
 	 *         {@code array} if no adjustment was necessary
 	 * @see #arrayOfLength(Object[], int, Class, Supplier)
 	 */
-	public static <T> T @Nullable [] arrayWithLength(T @Nullable [] array, int count,
-			Class<T> itemClass, @Nullable ObjectFactory<? extends T> factory) {
+	public static <T> T @Nullable [] arrayWithLength(T @Nullable [] array, int count, Class<T> itemClass,
+			@Nullable ObjectFactory<? extends T> factory) {
 		return arrayOfLength(array, count, itemClass,
 				factory != null ? (Supplier<T>) factory::getObject : null);
 	}
@@ -94,10 +94,10 @@ public final class ArrayUtils {
 	 * newly allocated objects.
 	 *
 	 * <p>
-	 * This method can shorten or lengthen an array of objects. After adjusting the
-	 * array length, any {@code null} element in the array will be initialized
-	 * to an object returned from {@code factory}, or if {@code factory} is not
-	 * provided a new instance of {@code itemClass} via
+	 * This method can shorten or lengthen an array of objects. After adjusting
+	 * the array length, any {@code null} element in the array will be
+	 * initialized to an object returned from {@code factory}, or if
+	 * {@code factory} is not provided a new instance of {@code itemClass} via
 	 * {@link Class#newInstance()}. The {@link ObjectFactory#getObject()} method
 	 * (or class constructor if no {@code factory} provided) will be called for
 	 * <b>each</b> {@code null} array index.
@@ -127,8 +127,8 @@ public final class ArrayUtils {
 	 * @since 1.3
 	 * @see #arrayOfLength(Object[], int, Class, boolean, Supplier)
 	 */
-	public static <T> T @Nullable [] arrayOfLength(T @Nullable [] array, int count,
-			Class<T> itemClass, @Nullable Supplier<? extends T> factory) {
+	public static <T> T @Nullable [] arrayOfLength(T @Nullable [] array, int count, Class<T> itemClass,
+			@Nullable Supplier<? extends T> factory) {
 		return arrayOfLength(array, count, itemClass, true, factory);
 	}
 
