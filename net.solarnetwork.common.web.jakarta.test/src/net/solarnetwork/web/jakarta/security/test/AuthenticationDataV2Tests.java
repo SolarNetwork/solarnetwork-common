@@ -158,7 +158,7 @@ public class AuthenticationDataV2Tests {
 
 	private static byte[] computeSigningKey(String secretKey, Instant date) {
 		/*- signing key is like:
-
+		
 		HMACSHA256(HMACSHA256("SNWS2"+secretKey, "20160301"), "snws2_request")
 		*/
 		return computeHMACSHA256(computeHMACSHA256(AuthenticationScheme.V2.getSchemeName() + secretKey,
@@ -167,7 +167,7 @@ public class AuthenticationDataV2Tests {
 
 	private static String computeSignatureData(String canonicalRequestData, Instant date) {
 		/*- signature data is like:
-
+		
 		 	SNWS2-HMAC-SHA256\n
 		 	20170301T120000Z\n
 		 	Hex(SHA256(canonicalRequestData))
@@ -695,12 +695,10 @@ public class AuthenticationDataV2Tests {
 		request.addHeader(HTTP_HEADER_HOST, TEST_HOST);
 
 		// the form parameters are signed along with the query, and the content as empty
-		request.addHeader(HTTP_HEADER_AUTH,
-				new Snws2AuthorizationBuilder(TEST_AUTH_TOKEN).date(now).host(TEST_HOST)
-						.method(HttpMethod.POST.toString()).path(request.getRequestURI())
-						.header("Content-Type", contentType)
-						.queryParams(Map.of("foo", "bar", "bar", "foo foo", "zog", "dog"))
-						.build(TEST_PASSWORD));
+		request.addHeader(HTTP_HEADER_AUTH, new Snws2AuthorizationBuilder(TEST_AUTH_TOKEN).date(now)
+				.host(TEST_HOST).method(HttpMethod.POST.toString()).path(request.getRequestURI())
+				.header("Content-Type", contentType)
+				.queryParams(Map.of("foo", "bar", "bar", "foo foo", "zog", "dog")).build(TEST_PASSWORD));
 
 		// THEN
 		verifyRequest(request, TEST_PASSWORD);

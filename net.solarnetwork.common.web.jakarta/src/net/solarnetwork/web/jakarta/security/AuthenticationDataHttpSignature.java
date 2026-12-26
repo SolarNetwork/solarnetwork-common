@@ -65,7 +65,7 @@ import net.solarnetwork.security.http.sig.TokenSecretKeyDeriver;
  * </p>
  *
  * @author matt
- * @version 1.0
+ * @version 1.1
  * @since 4.53
  */
 public class AuthenticationDataHttpSignature extends AuthenticationData {
@@ -126,6 +126,7 @@ public class AuthenticationDataHttpSignature extends AuthenticationData {
 		validateContentDigestField(request);
 		// also validate a legacy Digest or Content-MD5 header, if the client sent one
 		validateContentDigest(request);
+		validateFormContent(request);
 
 		this.signature = selected.signature();
 		try {
@@ -371,6 +372,16 @@ public class AuthenticationDataHttpSignature extends AuthenticationData {
 		if ( !validated ) {
 			throw new BadCredentialsException("The " + ContentDigest.CONTENT_DIGEST_HEADER
 					+ " HTTP field does not use a supported digest algorithm.");
+		}
+	}
+
+	private static void validateFormContent(SecurityHttpServletRequestWrapper request) {
+		// resolve the parameters now, as SNWS2 does, so that malformed content is refused here
+		// and not when the application asks for a parameter
+		try {
+			request.getParameterMap();
+		} catch ( IllegalArgumentException e ) {
+			throw new BadCredentialsException("The form content is malformed.", e);
 		}
 	}
 

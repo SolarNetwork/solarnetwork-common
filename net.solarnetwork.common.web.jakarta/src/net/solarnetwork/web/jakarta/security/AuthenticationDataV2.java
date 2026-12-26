@@ -55,7 +55,7 @@ import net.solarnetwork.util.StringUtils;
  * </p>
  *
  * @author matt
- * @version 4.0
+ * @version 4.1
  * @since 1.11
  */
 public class AuthenticationDataV2 extends AuthenticationData {
@@ -229,8 +229,10 @@ public class AuthenticationDataV2 extends AuthenticationData {
 		// 2: URI
 		builder.path(request.getRequestURI());
 
-		// 3: Query parameters
-		builder.parameterMap(request.getParameterMap());
+		// 3: Query parameters; these include form parameters when the container can parse them,
+		//    but not when a digest header has been validated from the content already: then only
+		//    the content digest covers them, so do not ask the wrapper, which would add them
+		builder.parameterMap(request.getRequest().getParameterMap());
 
 		// 4: Headers
 		setupBuilderHeaders(request);

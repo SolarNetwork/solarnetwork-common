@@ -39,9 +39,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
@@ -63,11 +66,11 @@ import jakarta.servlet.http.HttpServletRequestWrapper;
  * <p>
  * Computing a hash value reads the request content, after which the servlet
  * container can not parse the parameters of an
- * {@literal application/x-www-form-urlencoded} {@code POST} request from it. The
- * parameter methods of this class make up for that, by parsing the parameters
- * from the content cached by this class. If the container parses the parameters
- * first then it is the content that is not available, and the hash values are
- * those of empty content.
+ * {@literal application/x-www-form-urlencoded} {@code POST} request from it.
+ * The parameter methods of this class make up for that, by parsing the
+ * parameters from the content cached by this class. If the container parses the
+ * parameters first then it is the content that is not available, and the hash
+ * values are those of empty content.
  * </p>
  *
  * @author matt
@@ -199,8 +202,8 @@ public class SecurityHttpServletRequestWrapper extends HttpServletRequestWrapper
 	 *        The minimum size (in bytes) a request body must be before spooling
 	 *        to content to disk.
 	 * @param spoolDirectory
-	 *        the directory to create spooled (temporary) files, or
-	 *        {@code null} to never spool to disk
+	 *        the directory to create spooled (temporary) files, or {@code null}
+	 *        to never spool to disk
 	 * @since 1.2
 	 */
 	public SecurityHttpServletRequestWrapper(HttpServletRequest request, int maxLength,
@@ -379,8 +382,7 @@ public class SecurityHttpServletRequestWrapper extends HttpServletRequestWrapper
 	/**
 	 * Compute the SHA-256 hash of the request body.
 	 *
-	 * @return the SHA-256 hash, or {@code null} if there is no request
-	 *         content
+	 * @return the SHA-256 hash, or {@code null} if there is no request content
 	 * @throws IOException
 	 *         if an IO exception occurs
 	 * @throws SecurityException
@@ -398,8 +400,7 @@ public class SecurityHttpServletRequestWrapper extends HttpServletRequestWrapper
 	/**
 	 * Compute the SHA-512 hash of the request body.
 	 *
-	 * @return the SHA-512 hash, or {@code null} if there is no request
-	 *         content
+	 * @return the SHA-512 hash, or {@code null} if there is no request content
 	 * @throws IOException
 	 *         if an IO exception occurs
 	 * @throws SecurityException
@@ -467,7 +468,11 @@ public class SecurityHttpServletRequestWrapper extends HttpServletRequestWrapper
 		return super.getInputStream();
 	}
 
-	private boolean isFormPost() {
+	private boolean hasCachedForm() {
+		if ( !requestBodyCached || (cachedRequestFile == null
+				&& (cachedRequestBody == null || cachedRequestBody.length < 1)) ) {
+			return false;
+		}
 		// containers parse parameters from the content of POST requests only
 		final String contentType = getContentType();
 		if ( contentType == null || !"POST".equals(getMethod()) ) {
@@ -479,18 +484,26 @@ public class SecurityHttpServletRequestWrapper extends HttpServletRequestWrapper
 	}
 
 	/**
-	 * Get the container's request parameters, followed by any form parameters
-	 * in the cached request body.
+	 * Get the request parameters when the cached request body holds form
+	 * parameters the container could not parse.
 	 *
-	 * <p>
-	 * If the container parsed the form parameters, the cached request body is
-	 * empty and the container's parameters are complete.
-	 * </p>
-	 *
-	 * @return the parameters
+	 * @return the container's (query) parameters followed by the form
+	 *         parameters, or {@code null} if the container's parameters are
+	 *         complete
 	 */
-	private Map<String, String[]> parameterMapWithCachedForm() {
-		final Map<String, String[]> containerParameters = super.getParameterMap();
+	private @Nullable Map<String, String[]> cachedFormParameterMap() {
+		if ( !hasCachedForm() ) {
+			return null;
+		}
+		Map<String, String[]> result = cachedParameterMap;
+		if ( result == null ) {
+			result = parseCachedForm(super.getParameterMap());
+			cachedParameterMap = result;
+		}
+		return result;
+	}
+
+	private Map<String, String[]> parseCachedForm(Map<String, String[]> queryParameters) {
 		final String encoding = getCharacterEncoding();
 		final Charset charset = (encoding != null ? Charset.forName(encoding) : UTF_8);
 		final String form;
@@ -499,51 +512,56 @@ public class SecurityHttpServletRequestWrapper extends HttpServletRequestWrapper
 		} catch ( IOException e ) {
 			throw new UncheckedIOException("Error reading cached form content.", e);
 		}
-		if ( form.isEmpty() ) {
-			return containerParameters;
+
+		final Map<String, List<String>> parameters = new LinkedHashMap<>();
+		for ( Map.Entry<String, String[]> e : queryParameters.entrySet() ) {
+			parameters.put(e.getKey(), new ArrayList<>(Arrays.asList(e.getValue())));
 		}
-		final Map<String, String[]> result = new LinkedHashMap<>(containerParameters);
 		for ( String parameter : StringUtils.tokenizeToStringArray(form, "&", false, true) ) {
 			final int valueIdx = parameter.indexOf('=');
 			final String name = URLDecoder
 					.decode(valueIdx < 0 ? parameter : parameter.substring(0, valueIdx), charset);
-			if ( name.isEmpty() ) {
-				continue;
-			}
 			final String value = (valueIdx < 0 ? ""
 					: URLDecoder.decode(parameter.substring(valueIdx + 1), charset));
-			result.merge(name, new String[] { value }, StringUtils::concatenateStringArrays);
+			if ( !name.isEmpty() ) {
+				parameters.computeIfAbsent(name, k -> new ArrayList<>(1)).add(value);
+			}
+		}
+
+		final Map<String, String[]> result = new LinkedHashMap<>(parameters.size());
+		for ( Map.Entry<String, List<String>> e : parameters.entrySet() ) {
+			result.put(e.getKey(), e.getValue().toArray(String[]::new));
 		}
 		return Collections.unmodifiableMap(result);
 	}
 
 	@Override
+	public @Nullable String getParameter(String name) {
+		final Map<String, String[]> parameters = cachedFormParameterMap();
+		if ( parameters == null ) {
+			return super.getParameter(name);
+		}
+		final String[] values = parameters.get(name);
+		return (values != null && values.length > 0 ? values[0] : null);
+	}
+
+	@Override
 	public Map<String, String[]> getParameterMap() {
-		if ( !requestBodyCached || !isFormPost() ) {
-			return super.getParameterMap();
-		}
-		Map<String, String[]> result = cachedParameterMap;
-		if ( result == null ) {
-			result = parameterMapWithCachedForm();
-			cachedParameterMap = result;
-		}
-		return result;
+		final Map<String, String[]> parameters = cachedFormParameterMap();
+		return (parameters != null ? parameters : super.getParameterMap());
 	}
 
 	@Override
 	public Enumeration<String> getParameterNames() {
-		return Collections.enumeration(getParameterMap().keySet());
+		final Map<String, String[]> parameters = cachedFormParameterMap();
+		return (parameters != null ? Collections.enumeration(parameters.keySet())
+				: super.getParameterNames());
 	}
 
 	@Override
 	public String @Nullable [] getParameterValues(String name) {
-		return getParameterMap().get(name);
-	}
-
-	@Override
-	public @Nullable String getParameter(String name) {
-		final String[] values = getParameterValues(name);
-		return (values != null && values.length > 0 ? values[0] : null);
+		final Map<String, String[]> parameters = cachedFormParameterMap();
+		return (parameters != null ? parameters.get(name) : super.getParameterValues(name));
 	}
 
 	/**

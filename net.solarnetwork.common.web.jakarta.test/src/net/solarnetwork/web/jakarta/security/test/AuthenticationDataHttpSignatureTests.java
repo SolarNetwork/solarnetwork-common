@@ -1208,4 +1208,34 @@ public class AuthenticationDataHttpSignatureTests {
 		// @formatter:on
 	}
 
+	@Test
+	public void formContent_malformed() {
+		// GIVEN
+		final byte[] content = "a=1&b=%zz".getBytes(UTF_8);
+		final String contentType = MediaType.APPLICATION_FORM_URLENCODED_VALUE;
+		final String digest = ContentDigest.fieldValue(ContentDigest.SHA_256, content);
+		// @formatter:off
+		final HttpSignatureBuilder builder = uncoveredSignatureBuilder("POST")
+				.header(HttpHeaders.CONTENT_TYPE, contentType)
+				.header(ContentDigest.CONTENT_DIGEST_HEADER, digest)
+				.covered(SignatureComponent.METHOD, SignatureComponent.AUTHORITY,
+						SignatureComponent.PATH, "content-type", "content-digest")
+				;
+		// @formatter:on
+		final MockHttpServletRequest request = httpRequest("POST");
+		request.setContentType(contentType);
+		request.setContent(content);
+		request.addHeader(ContentDigest.CONTENT_DIGEST_HEADER, digest);
+		addSignature(request, builder);
+
+		// THEN
+		// @formatter:off
+		thenThrownBy(() -> authData(request))
+			.as("Form content that cannot be parsed is refused before it reaches the application")
+			.isInstanceOf(BadCredentialsException.class)
+			.hasMessageContaining("form content is malformed")
+			;
+		// @formatter:on
+	}
+
 }

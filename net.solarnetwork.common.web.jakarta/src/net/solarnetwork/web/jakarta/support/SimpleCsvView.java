@@ -104,9 +104,9 @@ public class SimpleCsvView extends AbstractView {
 	 * Set the data model key.
 	 *
 	 * <p>
-	 * If not {@code null}, then use this model key as the data object to
-	 * render as CSV. Otherwise, export just the first available key's
-	 * associated object. Defaults to {@link #DEFAULT_DATA_MODEL_KEY}.
+	 * If not {@code null}, then use this model key as the data object to render
+	 * as CSV. Otherwise, export just the first available key's associated
+	 * object. Defaults to {@link #DEFAULT_DATA_MODEL_KEY}.
 	 * </p>
 	 *
 	 * @param dataModelKey

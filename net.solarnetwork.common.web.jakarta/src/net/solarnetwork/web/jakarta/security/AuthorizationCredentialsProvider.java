@@ -53,8 +53,8 @@ public interface AuthorizationCredentialsProvider {
 	 * Get a pre-computed signing key.
 	 *
 	 * @return the pre-computed signing key, signed using the
-	 *         {@link #getAuthorizationSigningDate()} date, or {@code null}
-	 *         if {@link #getAuthorizationSecret()} should be used
+	 *         {@link #getAuthorizationSigningDate()} date, or {@code null} if
+	 *         {@link #getAuthorizationSecret()} should be used
 	 * @see #getAuthorizationSigningDate()
 	 */
 	default byte @Nullable [] getAuthorizationSigningKey() {

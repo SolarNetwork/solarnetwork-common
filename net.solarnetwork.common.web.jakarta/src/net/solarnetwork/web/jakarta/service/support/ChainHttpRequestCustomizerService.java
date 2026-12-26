@@ -51,9 +51,8 @@ import net.solarnetwork.web.jakarta.service.HttpRequestCustomizerService;
  * service UIDs that should be applied when
  * {@link #customize(HttpRequest, ByteList, Map)} is invoked. If a service for a
  * given UID is not available, no error will be generated and the next
- * configured service will be invoked. If any service returns {@code null}
- * then iteration over the service UIDs will cease and {@code null} will be
- * returned.
+ * configured service will be invoked. If any service returns {@code null} then
+ * iteration over the service UIDs will cease and {@code null} will be returned.
  * </p>
  *
  * @author matt

@@ -164,8 +164,8 @@ public interface HttpRequestCustomizerService extends Identifiable {
 	 *        the parameters
 	 * @return the client HTTP request, ready to be executed
 	 * @throws IllegalArgumentException
-	 *         if {@code request} is {@code null}, or the customized request
-	 *         is changed and {@code requestFactory} is {@code null}
+	 *         if {@code request} is {@code null}, or the customized request is
+	 *         changed and {@code requestFactory} is {@code null}
 	 * @throws IOException
 	 *         if any IO error occurs
 	 * @since 1.1

@@ -40,9 +40,11 @@ public interface ViewResponseAugmentor {
 	/**
 	 * Augment the response in some way.
 	 * 
-	 * @param out an output writer
-	 * @throws IOException if any IO error occurs
+	 * @param out
+	 *        an output writer
+	 * @throws IOException
+	 *         if any IO error occurs
 	 */
 	void augmentResponse(Writer out) throws IOException;
-	
+
 }
