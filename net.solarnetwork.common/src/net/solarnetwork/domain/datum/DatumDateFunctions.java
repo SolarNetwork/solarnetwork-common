@@ -50,7 +50,7 @@ import net.solarnetwork.util.DateUtils;
  * API for datum-related date helper functions.
  *
  * @author matt
- * @version 1.7
+ * @version 1.8
  * @since 3.17
  */
 public interface DatumDateFunctions {
@@ -59,14 +59,13 @@ public interface DatumDateFunctions {
 	 * Parse a time zone ID into a zone instance.
 	 *
 	 * @param zoneId
-	 *        the zone ID to parse, or {@code null} to resolve the system time
-	 *        zone
+	 *        the zone ID to parse, or {@code null} to resolve {@link #zone()}
 	 * @return the zone, never {@code null}
 	 * @throws IllegalArgumentException
 	 *         if {@code zoneId} cannot be parsed
 	 */
 	default ZoneId tz(@Nullable String zoneId) {
-		return DateUtils.tz(zoneId);
+		return (zoneId != null ? DateUtils.tz(zoneId) : zone());
 	}
 
 	/**
@@ -86,7 +85,22 @@ public interface DatumDateFunctions {
 	}
 
 	/**
-	 * Get the local date right now in the system time zone.
+	 * Get the default time zone, that functions use when a time zone is not
+	 * given or is {@code null}.
+	 *
+	 * <p>
+	 * This implementation returns {@link ZoneId#systemDefault()}.
+	 * </p>
+	 *
+	 * @return the default time zone, never {@code null}
+	 * @since 1.8
+	 */
+	default ZoneId zone() {
+		return ZoneId.systemDefault();
+	}
+
+	/**
+	 * Get the local date right now in the {@link #zone() default time zone}.
 	 *
 	 * @return the local date
 	 */
@@ -98,7 +112,7 @@ public interface DatumDateFunctions {
 	 * Get the local date right now in the given time zone.
 	 *
 	 * @param zoneId
-	 *        the time zone, or {@code null} to use the system time zone
+	 *        the time zone, or {@code null} to use {@link #zone()}
 	 * @return the local date
 	 * @throws IllegalArgumentException
 	 *         if {@code zoneId} cannot be parsed
@@ -111,18 +125,19 @@ public interface DatumDateFunctions {
 	 * Get the local date right now in the given time zone.
 	 *
 	 * @param zone
-	 *        the time zone, or {@code null} to use the system time zone
+	 *        the time zone, or {@code null} to use {@link #zone()}
 	 * @return the local date
 	 */
 	default LocalDate today(@Nullable ZoneId zone) {
 		if ( zone == null ) {
-			zone = ZoneId.systemDefault();
+			zone = zone();
 		}
 		return LocalDate.ofInstant(clock().instant(), zone);
 	}
 
 	/**
-	 * Get the start of the current day in the system time zone.
+	 * Get the start of the current day in the {@link #zone() default time
+	 * zone}.
 	 *
 	 * @return the date and time
 	 * @since 1.4
@@ -135,7 +150,7 @@ public interface DatumDateFunctions {
 	 * Get the start of the current day in a given time zone.
 	 *
 	 * @param zoneId
-	 *        the time zone, or {@code null} to use the system time zone
+	 *        the time zone, or {@code null} to use {@link #zone()}
 	 * @return the date and time
 	 * @throws IllegalArgumentException
 	 *         if {@code zoneId} cannot be parsed
@@ -149,19 +164,20 @@ public interface DatumDateFunctions {
 	 * Get the start of the current day in a given time zone.
 	 *
 	 * @param zone
-	 *        the time zone, or {@code null} to use the system time zone
+	 *        the time zone, or {@code null} to use {@link #zone()}
 	 * @return the date and time
 	 * @since 1.4
 	 */
 	default ZonedDateTime startOfDay(@Nullable ZoneId zone) {
 		if ( zone == null ) {
-			zone = ZoneId.systemDefault();
+			zone = zone();
 		}
 		return nowTz(zone).truncatedTo(ChronoUnit.DAYS);
 	}
 
 	/**
-	 * Get the local date and time right now, in the system time zone.
+	 * Get the local date and time right now, in the {@link #zone() default time
+	 * zone}.
 	 *
 	 * @return the local date and time
 	 */
@@ -173,7 +189,7 @@ public interface DatumDateFunctions {
 	 * Get the local date and time right now in the given time zone.
 	 *
 	 * @param zoneId
-	 *        the time zone, or {@code null} to use the system time zone
+	 *        the time zone, or {@code null} to use {@link #zone()}
 	 * @return the local date and time
 	 * @throws IllegalArgumentException
 	 *         if {@code zoneId} cannot be parsed
@@ -186,18 +202,18 @@ public interface DatumDateFunctions {
 	 * Get the local date and time right now in the given time zone.
 	 *
 	 * @param zone
-	 *        the time zone, or {@code null} to use the system time zone
+	 *        the time zone, or {@code null} to use {@link #zone()}
 	 * @return the local date and time
 	 */
 	default LocalDateTime now(@Nullable ZoneId zone) {
 		if ( zone == null ) {
-			zone = ZoneId.systemDefault();
+			zone = zone();
 		}
 		return LocalDateTime.ofInstant(clock().instant(), zone);
 	}
 
 	/**
-	 * Get the date and time right now in the system time zone.
+	 * Get the date and time right now in the {@link #zone() default time zone}.
 	 *
 	 * @return the date and time
 	 */
@@ -209,7 +225,7 @@ public interface DatumDateFunctions {
 	 * Get the date and time right now in a given time zone.
 	 *
 	 * @param zoneId
-	 *        the time zone, or {@code null} to use the system time zone
+	 *        the time zone, or {@code null} to use {@link #zone()}
 	 * @return the date and time
 	 * @throws IllegalArgumentException
 	 *         if {@code zoneId} cannot be parsed
@@ -222,12 +238,12 @@ public interface DatumDateFunctions {
 	 * Get the date and time right now in a given time zone.
 	 *
 	 * @param zone
-	 *        the time zone, or {@code null} to use the system time zone
+	 *        the time zone, or {@code null} to use {@link #zone()}
 	 * @return the date and time
 	 */
 	default ZonedDateTime nowTz(@Nullable ZoneId zone) {
 		if ( zone == null ) {
-			zone = ZoneId.systemDefault();
+			zone = zone();
 		}
 		return ZonedDateTime.ofInstant(clock().instant(), zone);
 	}
@@ -302,8 +318,8 @@ public interface DatumDateFunctions {
 	}
 
 	/**
-	 * Convert a {@link Temporal} into an {@link Instant} in the system time
-	 * zone.
+	 * Convert a {@link Temporal} into an {@link Instant} in the {@link #zone()
+	 * default time zone}.
 	 *
 	 * @param date
 	 *        the temporal to convert
@@ -313,7 +329,7 @@ public interface DatumDateFunctions {
 	 *         if the temporal type is not supported
 	 */
 	default @Nullable Instant timestamp(@Nullable Temporal date) {
-		return DateUtils.timestamp(date);
+		return DateUtils.timestamp(date, zone());
 	}
 
 	/**
@@ -330,7 +346,7 @@ public interface DatumDateFunctions {
 	 *         valid
 	 */
 	default @Nullable Instant timestamp(@Nullable Temporal date, @Nullable String zoneId) {
-		return DateUtils.timestamp(date, zoneId);
+		return DateUtils.timestamp(date, tz(zoneId));
 	}
 
 	/**
@@ -339,14 +355,14 @@ public interface DatumDateFunctions {
 	 * @param date
 	 *        the temporal to convert
 	 * @param zone
-	 *        the time zone, or {@code null} to use the system time zone
+	 *        the time zone, or {@code null} to use {@link #zone()}
 	 * @return the converted instant, or {@code null} if {@code date} is
 	 *         {@code null}
 	 * @throws IllegalArgumentException
 	 *         if the temporal type is not supported
 	 */
 	default @Nullable Instant timestamp(@Nullable Temporal date, @Nullable ZoneId zone) {
-		return DateUtils.timestamp(date, zone);
+		return DateUtils.timestamp(date, zone != null ? zone : zone());
 	}
 
 	/**
@@ -526,7 +542,8 @@ public interface DatumDateFunctions {
 	}
 
 	/**
-	 * Round a date down by a given duration in the system default time zone.
+	 * Round a date down by a given duration in the {@link #zone() default time
+	 * zone}.
 	 *
 	 * @param date
 	 *        the date to round down (backwards)
@@ -542,11 +559,12 @@ public interface DatumDateFunctions {
 	 * @since 1.4
 	 */
 	default @Nullable Temporal dateFloor(@Nullable Temporal date, String duration) {
-		return dateFloor(date, duration(duration), ZoneId.systemDefault());
+		return dateFloor(date, duration(duration), zone());
 	}
 
 	/**
-	 * Round a date down by a given duration in the system default time zone.
+	 * Round a date down by a given duration in the {@link #zone() default time
+	 * zone}.
 	 *
 	 * @param date
 	 *        the date to round down (backwards)
@@ -558,7 +576,7 @@ public interface DatumDateFunctions {
 	 * @since 1.4
 	 */
 	default @Nullable Temporal dateFloor(@Nullable Temporal date, @Nullable TemporalAmount duration) {
-		return DateUtils.dateFloor(date, duration, ZoneId.systemDefault());
+		return DateUtils.dateFloor(date, duration, zone());
 	}
 
 	/**
@@ -652,18 +670,19 @@ public interface DatumDateFunctions {
 	 */
 	default @Nullable Temporal dateFloor(@Nullable Temporal date, @Nullable TemporalAmount duration,
 			@Nullable ZoneId zone) {
-		return DateUtils.dateFloor(date, duration, zone != null ? zone : ZoneId.systemDefault());
+		return DateUtils.dateFloor(date, duration, zone != null ? zone : zone());
 	}
 
 	/**
-	 * Create a {@link ZonedDateTime} from a date in the system time zone.
+	 * Create a {@link ZonedDateTime} from a date in the {@link #zone() default
+	 * time zone}.
 	 *
 	 * @param date
 	 *        the date
 	 * @return the zoned date, or {@code null} if {@code date} is {@code null}
 	 */
 	default @Nullable ZonedDateTime dateTz(@Nullable LocalDate date) {
-		return dateTz(date, ZoneId.systemDefault());
+		return dateTz(date, zone());
 	}
 
 	/**
@@ -687,7 +706,7 @@ public interface DatumDateFunctions {
 	 * @param date
 	 *        the date
 	 * @param zone
-	 *        the time zone, or {@code null} to use the system time zone
+	 *        the time zone, or {@code null} to use {@link #zone()}
 	 * @return the zoned date, or {@code null} if {@code date} is {@code null}
 	 */
 	default @Nullable ZonedDateTime dateTz(@Nullable LocalDate date, @Nullable ZoneId zone) {
@@ -695,13 +714,14 @@ public interface DatumDateFunctions {
 			return null;
 		}
 		if ( zone == null ) {
-			zone = ZoneId.systemDefault();
+			zone = zone();
 		}
 		return date.atStartOfDay(zone);
 	}
 
 	/**
-	 * Create a {@link ZonedDateTime} from a date in the system time zone.
+	 * Create a {@link ZonedDateTime} from a date in the {@link #zone() default
+	 * time zone}.
 	 *
 	 * @param date
 	 *        the date
@@ -711,7 +731,7 @@ public interface DatumDateFunctions {
 		if ( date == null ) {
 			return null;
 		}
-		return date.atZone(ZoneId.systemDefault());
+		return date.atZone(zone());
 	}
 
 	/**
@@ -735,7 +755,7 @@ public interface DatumDateFunctions {
 	 * @param date
 	 *        the date
 	 * @param zone
-	 *        the time zone, or {@code null} to use the system time zone
+	 *        the time zone, or {@code null} to use {@link #zone()}
 	 * @return the zoned date, or {@code null} if {@code date} is {@code null}
 	 */
 	default @Nullable ZonedDateTime dateTz(@Nullable LocalDateTime date, @Nullable ZoneId zone) {
@@ -743,14 +763,14 @@ public interface DatumDateFunctions {
 			return null;
 		}
 		if ( zone == null ) {
-			zone = ZoneId.systemDefault();
+			zone = zone();
 		}
 		return date.atZone(zone);
 	}
 
 	/**
 	 * Create a {@link ZonedDateTime} from a millisecond epoch date for the
-	 * system time zone.
+	 * {@link #zone() default time zone}.
 	 *
 	 * @param date
 	 *        the date
@@ -758,7 +778,7 @@ public interface DatumDateFunctions {
 	 * @since 1.4
 	 */
 	default @Nullable ZonedDateTime dateTz(@Nullable Long date) {
-		return dateTz(timestamp(date), ZoneId.systemDefault());
+		return dateTz(timestamp(date), zone());
 	}
 
 	/**
@@ -783,7 +803,7 @@ public interface DatumDateFunctions {
 	 * @param date
 	 *        the date
 	 * @param zone
-	 *        the time zone, or {@code null} to use the system time zone
+	 *        the time zone, or {@code null} to use {@link #zone()}
 	 * @return the zoned date, or {@code null} if {@code date} is {@code null}
 	 * @since 1.4
 	 */
@@ -792,8 +812,8 @@ public interface DatumDateFunctions {
 	}
 
 	/**
-	 * Create a {@link ZonedDateTime} in the system time zone from an
-	 * {@link Instant}.
+	 * Create a {@link ZonedDateTime} in the {@link #zone() default time zone}
+	 * from an {@link Instant}.
 	 *
 	 * @param date
 	 *        the date
@@ -801,7 +821,7 @@ public interface DatumDateFunctions {
 	 * @since 1.4
 	 */
 	default @Nullable ZonedDateTime dateTz(@Nullable Instant date) {
-		return dateTz(date, ZoneId.systemDefault());
+		return dateTz(date, zone());
 	}
 
 	/**
@@ -826,7 +846,7 @@ public interface DatumDateFunctions {
 	 * @param date
 	 *        the date
 	 * @param zone
-	 *        the time zone, or {@code null} to use the system time zone
+	 *        the time zone, or {@code null} to use {@link #zone()}
 	 * @return the zoned date, or {@code null} if {@code date} is {@code null}
 	 * @since 1.4
 	 */
@@ -835,7 +855,7 @@ public interface DatumDateFunctions {
 			return null;
 		}
 		if ( zone == null ) {
-			zone = ZoneId.systemDefault();
+			zone = zone();
 		}
 		return date.atZone(zone);
 	}
@@ -963,8 +983,8 @@ public interface DatumDateFunctions {
 	 *
 	 * <p>
 	 * This method handles input values that both include or omit a time zone
-	 * offset. If a time zone offset is not provided in the input, then
-	 * {@code defaultZone} will be used to get a final result.
+	 * offset. If a time zone offset is not provided in the input, then the
+	 * {@link #zone() default time zone} will be used to get a final result.
 	 * </p>
 	 *
 	 * @param value
@@ -980,7 +1000,7 @@ public interface DatumDateFunctions {
 			return null;
 		}
 		try {
-			ZonedDateTime dt = DateUtils.parseIsoTimestamp(value, ZoneId.systemDefault());
+			ZonedDateTime dt = DateUtils.parseIsoTimestamp(value, zone());
 			if ( dt == null ) {
 				throw new DateTimeException("Failed to parse timestamp.");
 			}
@@ -1139,7 +1159,8 @@ public interface DatumDateFunctions {
 	 * resolution.
 	 *
 	 * <p>
-	 * {@link Instant} dates are treated as dates in the system time zone.
+	 * {@link Instant} dates are treated as dates in the {@link #zone() default
+	 * time zone}.
 	 * </p>
 	 *
 	 * @param date1
@@ -1166,8 +1187,8 @@ public interface DatumDateFunctions {
 	 * @param date2
 	 *        the second date
 	 * @param zone
-	 *        the time zone to use for {@link Instant} dates, or {@code null}
-	 *        for the system time zone
+	 *        the time zone to use for {@link Instant} dates, or {@code null} to
+	 *        use {@link #zone()}
 	 * @return the number of months between the two dates, or {@code 0} if
 	 *         either argument is {@code null}
 	 * @throws IllegalArgumentException
@@ -1178,7 +1199,7 @@ public interface DatumDateFunctions {
 	default double monthsBetween(@Nullable Temporal date1, @Nullable Temporal date2,
 			@Nullable ZoneId zone) {
 		return fractionalBetween(ChronoUnit.MONTHS, TemporalAdjusters.firstDayOfMonth(),
-				TemporalAdjusters.firstDayOfNextMonth(), date1, date2, zone);
+				TemporalAdjusters.firstDayOfNextMonth(), date1, date2, zone != null ? zone : zone());
 	}
 
 	/**
@@ -1186,7 +1207,8 @@ public interface DatumDateFunctions {
 	 * resolution.
 	 *
 	 * <p>
-	 * {@link Instant} dates are treated as dates in the system time zone.
+	 * {@link Instant} dates are treated as dates in the {@link #zone() default
+	 * time zone}.
 	 * </p>
 	 *
 	 * @param date1
@@ -1213,8 +1235,8 @@ public interface DatumDateFunctions {
 	 * @param date2
 	 *        the second date
 	 * @param zone
-	 *        the time zone to use for {@link Instant} dates, or {@code null}
-	 *        for the system time zone
+	 *        the time zone to use for {@link Instant} dates, or {@code null} to
+	 *        use {@link #zone()}
 	 * @return the number of years between the two dates, or {@code 0} if either
 	 *         argument is {@code null}
 	 * @throws IllegalArgumentException
@@ -1225,7 +1247,7 @@ public interface DatumDateFunctions {
 	default double yearsBetween(@Nullable Temporal date1, @Nullable Temporal date2,
 			@Nullable ZoneId zone) {
 		return fractionalBetween(ChronoUnit.YEARS, TemporalAdjusters.firstDayOfYear(),
-				TemporalAdjusters.firstDayOfNextYear(), date1, date2, zone);
+				TemporalAdjusters.firstDayOfNextYear(), date1, date2, zone != null ? zone : zone());
 	}
 
 	/**
@@ -1243,8 +1265,7 @@ public interface DatumDateFunctions {
 	 * @param date2
 	 *        the second date
 	 * @param zone
-	 *        the time zone to use for {@link Instant} dates, or {@code null}
-	 *        for the system time zone
+	 *        the time zone to use for {@link Instant} dates
 	 * @return the number of units between the two dates, or {@code 0} if either
 	 *         argument is {@code null}
 	 * @throws IllegalArgumentException
@@ -1253,7 +1274,7 @@ public interface DatumDateFunctions {
 	@SuppressWarnings("unchecked")
 	private static double fractionalBetween(ChronoUnit unit, TemporalAdjuster firstDay,
 			TemporalAdjuster firstDayOfNext, @Nullable Temporal date1, @Nullable Temporal date2,
-			@Nullable ZoneId zone) {
+			ZoneId zone) {
 		if ( date1 == null || date2 == null ) {
 			return 0.0;
 		}
@@ -1312,13 +1333,12 @@ public interface DatumDateFunctions {
 	 * @param date
 	 *        the date
 	 * @param zone
-	 *        the time zone, or {@code null} for the system time zone
+	 *        the time zone
 	 * @return {@code date} in {@code zone} if it is an {@code Instant},
 	 *         otherwise {@code date}
 	 */
-	private static Temporal atZone(Temporal date, @Nullable ZoneId zone) {
-		return (date instanceof Instant ts ? ts.atZone(zone != null ? zone : ZoneId.systemDefault())
-				: date);
+	private static Temporal atZone(Temporal date, ZoneId zone) {
+		return (date instanceof Instant ts ? ts.atZone(zone) : date);
 	}
 
 	/**
@@ -1334,7 +1354,7 @@ public interface DatumDateFunctions {
 	}
 
 	/**
-	 * Format a date using a pattern and the default system time zone.
+	 * Format a date using a pattern and the {@link #zone() default time zone}.
 	 *
 	 * @param date
 	 *        the date to format
@@ -1360,8 +1380,7 @@ public interface DatumDateFunctions {
 	 *        the pattern, as supported by
 	 *        {@link DateTimeFormatterBuilder#appendPattern(String)}
 	 * @param zone
-	 *        the time zone to use, or {@code null} to use the default system
-	 *        time zone
+	 *        the time zone to use, or {@code null} to use {@link #zone()}
 	 * @return the formatted date
 	 * @throws IllegalArgumentException
 	 *         if any error occurs formatting the date
@@ -1374,7 +1393,7 @@ public interface DatumDateFunctions {
 		}
 		DateTimeFormatter fmt = DateTimeFormatter.ofPattern(pattern)
 				.withChronology(IsoChronology.INSTANCE);
-		fmt = fmt.withZone(zone != null ? zone : ZoneId.systemDefault());
+		fmt = fmt.withZone(zone != null ? zone : zone());
 		try {
 			return fmt.format(date);
 		} catch ( DateTimeException e ) {

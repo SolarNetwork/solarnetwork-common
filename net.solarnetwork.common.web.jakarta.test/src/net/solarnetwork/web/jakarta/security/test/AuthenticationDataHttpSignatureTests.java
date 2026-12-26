@@ -59,7 +59,7 @@ import net.solarnetwork.web.jakarta.security.WebConstants;
  * Test cases for the {@link AuthenticationDataHttpSignature} class.
  *
  * @author matt
- * @version 1.0
+ * @version 1.1
  */
 @SuppressWarnings("static-access")
 public class AuthenticationDataHttpSignatureTests {
@@ -298,6 +298,52 @@ public class AuthenticationDataHttpSignatureTests {
 		then(result.verifySignature(tokenSecret))
 			.as("Signature over the request content digest verifies")
 			.isTrue()
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void verify_post_withFormContent() throws IOException {
+		// GIVEN
+		final byte[] content = "nodeIds=901%2C902&archived=false".getBytes(UTF_8);
+		final String contentType = MediaType.APPLICATION_FORM_URLENCODED_VALUE;
+		final String digest = ContentDigest.fieldValue(ContentDigest.SHA_256, content);
+		// @formatter:off
+		final HttpSignatureBuilder builder = uncoveredSignatureBuilder("POST")
+				.header(HttpHeaders.CONTENT_TYPE, contentType)
+				.header(ContentDigest.CONTENT_DIGEST_HEADER, digest)
+				.covered(SignatureComponent.METHOD, SignatureComponent.AUTHORITY,
+						SignatureComponent.PATH, "content-type", "content-digest")
+				;
+		// @formatter:on
+		final MockHttpServletRequest request = new ContainerFormHttpServletRequest("POST", TEST_PATH);
+		request.setScheme("https");
+		request.setServerName(TEST_HOST);
+		request.setServerPort(443);
+		request.addHeader(HttpHeaders.HOST, TEST_HOST);
+		request.setContentType(contentType);
+		request.setContent(content);
+		request.addHeader(ContentDigest.CONTENT_DIGEST_HEADER, digest);
+		addSignature(request, builder);
+		final SecurityHttpServletRequestWrapper wrapper = new SecurityHttpServletRequestWrapper(request,
+				MAX_CONTENT_LENGTH);
+
+		// WHEN
+		final AuthenticationDataHttpSignature result = new AuthenticationDataHttpSignature(wrapper,
+				settings, null);
+
+		// THEN
+		// @formatter:off
+		then(result.verifySignature(tokenSecret))
+			.as("Signature covering a digest of the form content is verified")
+			.isTrue()
+			;
+		and.then(wrapper.getParameterMap())
+			.as("Form parameters are available after the content has been read to verify its digest")
+			.containsOnly(
+				and.entry("nodeIds", new String[] {"901,902"}),
+				and.entry("archived", new String[] {"false"})
+			)
 			;
 		// @formatter:on
 	}

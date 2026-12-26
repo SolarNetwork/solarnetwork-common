@@ -56,7 +56,7 @@ import net.solarnetwork.util.NumberUtils;
  * Test cases for the {@link DatumDateFunctions} interface.
  *
  * @author matt
- * @version 1.6
+ * @version 1.7
  */
 public class DatumDateFunctionsTests implements DatumDateFunctions {
 
@@ -1343,6 +1343,125 @@ public class DatumDateFunctionsTests implements DatumDateFunctions {
 				is(equalTo(LocalDate.of(2020, 2, 2))));
 		assertThat("Start of day from clock in zone", fns.startOfDay(zone),
 				is(equalTo(ZonedDateTime.of(2020, 2, 3, 0, 0, 0, 0, zone))));
+	}
+
+	@Test
+	public void zone_systemDefault() {
+		assertThat("System zone is the default", zone(), is(equalTo(ZoneId.systemDefault())));
+		assertThat("Default zone for null ID", tz(null), is(equalTo(ZoneId.systemDefault())));
+	}
+
+	/**
+	 * Create functions at {@code 2026-03-01T10:30:00Z} with a default time zone
+	 * where that is already the next day, unlike in just about any system time
+	 * zone.
+	 */
+	private static DatumDateFunctions functionsInZone(ZoneId zone) {
+		return new DatumDateFunctions() {
+
+			@Override
+			public InstantSource clock() {
+				return InstantSource.fixed(Instant.parse("2026-03-01T10:30:00Z"));
+			}
+
+			@Override
+			public ZoneId zone() {
+				return zone;
+			}
+
+		};
+	}
+
+	@Test
+	public void currentTimeFunctions_defaultZone() {
+		// GIVEN
+		final ZoneId zone = ZoneId.of("Pacific/Kiritimati");
+		final DatumDateFunctions fns = functionsInZone(zone);
+
+		// THEN
+		final LocalDate today = LocalDate.of(2026, 3, 2);
+		assertThat("Today", fns.today(), is(equalTo(today)));
+		assertThat("Today, null ID", fns.today((String) null), is(equalTo(today)));
+		assertThat("Today, null zone", fns.today((ZoneId) null), is(equalTo(today)));
+
+		final ZonedDateTime startOfDay = today.atStartOfDay(zone);
+		assertThat("Start of day", fns.startOfDay(), is(equalTo(startOfDay)));
+		assertThat("Start of day, null ID", fns.startOfDay((String) null), is(equalTo(startOfDay)));
+		assertThat("Start of day, null zone", fns.startOfDay((ZoneId) null), is(equalTo(startOfDay)));
+
+		final LocalDateTime now = LocalDateTime.of(2026, 3, 2, 0, 30);
+		assertThat("Now", fns.now(), is(equalTo(now)));
+		assertThat("Now, null ID", fns.now((String) null), is(equalTo(now)));
+		assertThat("Now, null zone", fns.now((ZoneId) null), is(equalTo(now)));
+		assertThat("Now, other zone", fns.now("UTC"), is(equalTo(LocalDateTime.of(2026, 3, 1, 10, 30))));
+
+		final ZonedDateTime nowTz = now.atZone(zone);
+		assertThat("NowTz", fns.nowTz(), is(equalTo(nowTz)));
+		assertThat("NowTz, null ID", fns.nowTz((String) null), is(equalTo(nowTz)));
+		assertThat("NowTz, null zone", fns.nowTz((ZoneId) null), is(equalTo(nowTz)));
+	}
+
+	@Test
+	public void conversionFunctions_defaultZone() {
+		// GIVEN
+		final ZoneId zone = ZoneId.of("Pacific/Kiritimati");
+		final DatumDateFunctions fns = functionsInZone(zone);
+		final Instant ts = Instant.parse("2026-03-01T10:30:00Z");
+		final LocalDateTime local = LocalDateTime.of(2026, 3, 2, 0, 30);
+		final ZonedDateTime zoned = local.atZone(zone);
+
+		// THEN
+		assertThat("Zone for null ID", fns.tz(null), is(equalTo(zone)));
+
+		assertThat("Timestamp of local", fns.timestamp(local), is(equalTo(ts)));
+		assertThat("Timestamp of local, null ID", fns.timestamp(local, (String) null), is(equalTo(ts)));
+		assertThat("Timestamp of local, null zone", fns.timestamp(local, (ZoneId) null),
+				is(equalTo(ts)));
+		assertThat("Timestamp of string", fns.timestamp("2026-03-02T00:30:00"), is(equalTo(ts)));
+		assertThat("Timestamp of string with zone", fns.timestamp("2026-03-02T00:30:00Z"),
+				is(equalTo(Instant.parse("2026-03-02T00:30:00Z"))));
+		assertThat("Epoch of local", fns.epoch(local), is(equalTo(ts.toEpochMilli())));
+		assertThat("Epoch seconds of local", fns.epochSecs(local), is(equalTo(ts.getEpochSecond())));
+
+		final ZonedDateTime day = zoned.truncatedTo(DAYS);
+		assertThat("Zoned date", fns.dateTz(local.toLocalDate()), is(equalTo(day)));
+		assertThat("Zoned date, null zone", fns.dateTz(local.toLocalDate(), (ZoneId) null),
+				is(equalTo(day)));
+		assertThat("Zoned date time", fns.dateTz(local), is(equalTo(zoned)));
+		assertThat("Zoned date time, null zone", fns.dateTz(local, (ZoneId) null), is(equalTo(zoned)));
+		assertThat("Zoned epoch", fns.dateTz(ts.toEpochMilli()), is(equalTo(zoned)));
+		assertThat("Zoned epoch, null zone", fns.dateTz(ts.toEpochMilli(), (ZoneId) null),
+				is(equalTo(zoned)));
+		assertThat("Zoned instant", fns.dateTz(ts), is(equalTo(zoned)));
+		assertThat("Zoned instant, null zone", fns.dateTz(ts, (ZoneId) null), is(equalTo(zoned)));
+
+		assertThat("Formatted", fns.formatDate(ts, "yyyy-MM-dd HH:mm"), is(equalTo("2026-03-02 00:30")));
+		assertThat("Formatted, null zone", fns.formatDate(ts, "yyyy-MM-dd HH:mm", null),
+				is(equalTo("2026-03-02 00:30")));
+	}
+
+	@Test
+	public void calculationFunctions_defaultZone() {
+		// GIVEN
+		final ZoneId zone = ZoneId.of("Pacific/Kiritimati");
+		final DatumDateFunctions fns = functionsInZone(zone);
+		final Instant ts = Instant.parse("2026-03-01T10:30:00Z");
+
+		// THEN
+		final Instant startOfDay = Instant.parse("2026-03-01T10:00:00Z");
+		assertThat("Floor, string", fns.dateFloor(ts, "P1D"), is(equalTo(startOfDay)));
+		assertThat("Floor", fns.dateFloor(ts, fns.duration("P1D")), is(equalTo(startOfDay)));
+		assertThat("Floor, null zone", fns.dateFloor(ts, fns.duration("P1D"), (ZoneId) null),
+				is(equalTo(startOfDay)));
+
+		// a different number of days in the first and last month and year
+		final Instant start = Instant.parse("2024-02-14T00:00:00Z");
+		final double months = fns.monthsBetween(start, ts, zone);
+		assertThat("Months", fns.monthsBetween(start, ts), is(equalTo(months)));
+		assertThat("Months, null zone", fns.monthsBetween(start, ts, null), is(equalTo(months)));
+		final double years = fns.yearsBetween(start, ts, zone);
+		assertThat("Years", fns.yearsBetween(start, ts), is(equalTo(years)));
+		assertThat("Years, null zone", fns.yearsBetween(start, ts, null), is(equalTo(years)));
 	}
 
 }

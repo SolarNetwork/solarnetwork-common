@@ -24,9 +24,14 @@ package net.solarnetwork.web.jakarta.security.test;
 
 import static java.lang.Integer.MAX_VALUE;
 import static java.lang.String.format;
+import static java.nio.charset.StandardCharsets.ISO_8859_1;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static net.solarnetwork.web.jakarta.security.SecurityHttpServletRequestWrapper.DEFAULT_COMPRESSIBLE_CONTENT_PATTERN;
 import static net.solarnetwork.web.jakarta.security.SecurityHttpServletRequestWrapper.DEFAULT_MINIMUM_COMPRESS_LENGTH;
 import static net.solarnetwork.web.jakarta.security.SecurityHttpServletRequestWrapper.DEFAULT_MINIMUM_SPOOL_LENGTH;
+import static org.assertj.core.api.BDDAssertions.entry;
+import static org.assertj.core.api.BDDAssertions.then;
+import static org.assertj.core.api.BDDAssertions.thenThrownBy;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
 import java.io.BufferedOutputStream;
@@ -39,21 +44,26 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Arrays;
+import java.util.Collections;
 import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.springframework.http.MediaType;
+import org.springframework.util.StreamUtils;
+import net.solarnetwork.web.jakarta.security.SecurityException;
 import net.solarnetwork.web.jakarta.security.SecurityHttpServletRequestWrapper;
 
 /**
  * Test cases for the {@link SecurityHttpServletRequestWrapper} class.
  * 
  * @author matt
- * @version 1.0
+ * @version 1.1
  */
 public class SecurityHttpServletRequestWrapperTests {
+
+	private static final String FORM_CONTENT = "nodeIds=901%2C902&archived=false&nodeIds=903";
 
 	private Path spoolDir;
 
@@ -225,6 +235,287 @@ public class SecurityHttpServletRequestWrapperTests {
 					"454494d4e8b50a9e37de3fef36a37ec4d2e105de", 
 					"cd4c234eeedb5c80f4ef34ad4776b35fd3accf76f5df1d95703087a50508ff5c",
 					"99c29c637c47f64719dcd18f8bfdc332e55149722d825b73fa9e8f7e3001c842034e30a4174c8553c1bcbd4fcac8211c57f2c9efac4a92f0c622c620ac5a5eba");
+			// @formatter:on
+		}
+	}
+
+	private static ContainerFormHttpServletRequest formRequest(String method, String content) {
+		final ContainerFormHttpServletRequest req = new ContainerFormHttpServletRequest(method,
+				"/foo/bar");
+		req.setContentType(MediaType.APPLICATION_FORM_URLENCODED_VALUE);
+		req.setContent(content.getBytes(UTF_8));
+		return req;
+	}
+
+	@Test
+	public void form_parametersAfterDigest() throws IOException {
+		// GIVEN
+		final ContainerFormHttpServletRequest req = formRequest("POST", FORM_CONTENT);
+		final SecurityHttpServletRequestWrapper wrapper = new SecurityHttpServletRequestWrapper(req,
+				MAX_VALUE);
+
+		// WHEN
+		final byte[] digest = wrapper.getContentSHA256();
+
+		// THEN
+		// @formatter:off
+		then(digest)
+			.as("Digest is of the raw request content")
+			.isEqualTo(DigestUtils.sha256(FORM_CONTENT))
+			;
+		then(wrapper.getParameterMap())
+			.as("All form parameters available, with values in order")
+			.containsExactly(
+				entry("nodeIds", new String[] {"901,902", "903"}),
+				entry("archived", new String[] {"false"})
+			)
+			;
+		then(wrapper.getParameter("nodeIds"))
+			.as("First value returned")
+			.isEqualTo("901,902")
+			;
+		then(wrapper.getParameterValues("nodeIds"))
+			.as("All values returned")
+			.containsExactly("901,902", "903")
+			;
+		then(Collections.list(wrapper.getParameterNames()))
+			.as("All names returned")
+			.containsExactly("nodeIds", "archived")
+			;
+		then(wrapper.getParameter("foo"))
+			.as("Missing parameter is null")
+			.isNull()
+			;
+		then(wrapper.getParameterValues("foo"))
+			.as("Missing parameter values is null")
+			.isNull()
+			;
+		then(StreamUtils.copyToString(wrapper.getInputStream(), UTF_8))
+			.as("Content is still available after resolving parameters")
+			.isEqualTo(FORM_CONTENT)
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void form_parametersAfterDigest_queryParametersFirst() throws IOException {
+		// GIVEN
+		final ContainerFormHttpServletRequest req = formRequest("POST", FORM_CONTENT);
+		req.addParameter("nodeIds", "1");
+		req.addParameter("q", "2");
+		final SecurityHttpServletRequestWrapper wrapper = new SecurityHttpServletRequestWrapper(req,
+				MAX_VALUE);
+
+		// WHEN
+		wrapper.getContentSHA256();
+
+		// THEN
+		// @formatter:off
+		then(wrapper.getParameterMap())
+			.as("Query parameters come before form parameters")
+			.containsExactly(
+				entry("nodeIds", new String[] {"1", "901,902", "903"}),
+				entry("q", new String[] {"2"}),
+				entry("archived", new String[] {"false"})
+			)
+			;
+		then(wrapper.getParameter("nodeIds"))
+			.as("First value is from the query")
+			.isEqualTo("1")
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void form_parametersBeforeDigest() throws IOException {
+		// GIVEN
+		final ContainerFormHttpServletRequest req = formRequest("POST", FORM_CONTENT);
+		final SecurityHttpServletRequestWrapper wrapper = new SecurityHttpServletRequestWrapper(req,
+				MAX_VALUE);
+
+		// WHEN
+		final String before = wrapper.getParameter("nodeIds");
+		final byte[] digest = wrapper.getContentSHA256();
+
+		// THEN
+		// @formatter:off
+		then(before)
+			.as("Parameter parsed by container")
+			.isEqualTo("901,902")
+			;
+		then(digest)
+			.as("Digest is of empty content because container has consumed it, as SNWS2 expects")
+			.isEqualTo(DigestUtils.sha256(""))
+			;
+		then(wrapper.getParameterMap())
+			.as("Parameters are not repeated")
+			.containsExactly(
+				entry("nodeIds", new String[] {"901,902", "903"}),
+				entry("archived", new String[] {"false"})
+			)
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void form_parametersAfterDigest_decoding() throws IOException {
+		// GIVEN
+		final ContainerFormHttpServletRequest req = formRequest("POST",
+				"a+b=c+d%26%3D%2B&&utf8=%E2%98%80&raw=\u2600&empty=&none&=noname&eq=a=b");
+		final SecurityHttpServletRequestWrapper wrapper = new SecurityHttpServletRequestWrapper(req,
+				MAX_VALUE);
+
+		// WHEN
+		wrapper.getContentSHA256();
+
+		// THEN
+		// @formatter:off
+		then(wrapper.getParameterMap())
+			.as("Names and values decoded, as UTF-8 by default")
+			.containsExactly(
+				entry("a b", new String[] {"c d&=+"}),
+				entry("utf8", new String[] {"\u2600"}),
+				entry("raw", new String[] {"\u2600"}),
+				entry("empty", new String[] {""}),
+				entry("none", new String[] {""}),
+				entry("eq", new String[] {"a=b"})
+			)
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void form_parametersAfterDigest_characterEncoding() throws IOException {
+		// GIVEN
+		final ContainerFormHttpServletRequest req = formRequest("POST", "");
+		req.setContentType("Application/X-WWW-Form-URLEncoded ; charset=ISO-8859-1");
+		req.setContent("encoded=caf%E9&raw=caf\u00e9".getBytes(ISO_8859_1));
+		final SecurityHttpServletRequestWrapper wrapper = new SecurityHttpServletRequestWrapper(req,
+				MAX_VALUE);
+
+		// WHEN
+		wrapper.getContentSHA256();
+
+		// THEN
+		// @formatter:off
+		then(wrapper.getParameterMap())
+			.as("Request character encoding used")
+			.containsExactly(
+				entry("encoded", new String[] {"caf\u00e9"}),
+				entry("raw", new String[] {"caf\u00e9"})
+			)
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void form_parametersAfterDigest_malformedEncoding() throws IOException {
+		// GIVEN
+		final ContainerFormHttpServletRequest req = formRequest("POST", "a=%zz");
+		final SecurityHttpServletRequestWrapper wrapper = new SecurityHttpServletRequestWrapper(req,
+				MAX_VALUE);
+
+		// WHEN
+		wrapper.getContentSHA256();
+
+		// THEN
+		// @formatter:off
+		thenThrownBy(() -> wrapper.getParameter("a"))
+			.as("Malformed content is refused, not silently dropped")
+			.isInstanceOf(IllegalArgumentException.class)
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void form_parametersAfterDigest_compressedAndSpooled() throws IOException {
+		for ( int size : new int[] { 8192, 1024 * 32 } ) {
+			// GIVEN
+			final String value = "x".repeat(size);
+			final ContainerFormHttpServletRequest req = formRequest("POST", "a=" + value + "&b=1");
+			final SecurityHttpServletRequestWrapper wrapper = new SecurityHttpServletRequestWrapper(req,
+					MAX_VALUE, true, DEFAULT_MINIMUM_COMPRESS_LENGTH,
+					DEFAULT_COMPRESSIBLE_CONTENT_PATTERN, 1024 * 16, spoolDir);
+
+			// WHEN
+			wrapper.getContentSHA256();
+
+			// THEN
+			// @formatter:off
+			then(wrapper.getParameterMap())
+				.as("Parameters parsed from cached content of size %d", size)
+				.containsExactly(
+					entry("a", new String[] {value}),
+					entry("b", new String[] {"1"})
+				)
+				;
+			// @formatter:on
+			wrapper.deleteCachedContent();
+		}
+	}
+
+	@Test
+	public void form_parametersAfterDigest_deletedContent() throws IOException {
+		// GIVEN
+		final ContainerFormHttpServletRequest req = formRequest("POST", FORM_CONTENT);
+		req.addParameter("q", "2");
+		final SecurityHttpServletRequestWrapper wrapper = new SecurityHttpServletRequestWrapper(req,
+				MAX_VALUE);
+		wrapper.getContentSHA256();
+		wrapper.getParameterMap();
+
+		// WHEN
+		wrapper.deleteCachedContent();
+
+		// THEN
+		// @formatter:off
+		then(wrapper.getParameterMap())
+			.as("Form parameters deleted along with cached content")
+			.containsExactly(entry("q", new String[] {"2"}))
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void form_tooLarge() {
+		// GIVEN
+		final ContainerFormHttpServletRequest req = formRequest("POST", FORM_CONTENT);
+		final SecurityHttpServletRequestWrapper wrapper = new SecurityHttpServletRequestWrapper(req,
+				FORM_CONTENT.length() - 1);
+
+		// THEN
+		// @formatter:off
+		thenThrownBy(wrapper::getContentSHA256)
+			.as("Maximum length still enforced")
+			.isInstanceOf(SecurityException.class)
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void notFormPost_parametersAfterDigest() throws IOException {
+		for ( String[] methodAndType : new String[][] {
+				// containers parse form content for POST only
+				{ "PUT", MediaType.APPLICATION_FORM_URLENCODED_VALUE },
+				{ "POST", MediaType.APPLICATION_JSON_VALUE },
+				{ "POST", MediaType.MULTIPART_FORM_DATA_VALUE + "; boundary=abc" },
+				{ "POST", null } } ) {
+			// GIVEN
+			final ContainerFormHttpServletRequest req = formRequest(methodAndType[0], FORM_CONTENT);
+			req.setContentType(methodAndType[1]);
+			req.addParameter("q", "2");
+			final SecurityHttpServletRequestWrapper wrapper = new SecurityHttpServletRequestWrapper(req,
+					MAX_VALUE);
+
+			// WHEN
+			wrapper.getContentSHA256();
+
+			// THEN
+			// @formatter:off
+			then(wrapper.getParameterMap())
+				.as("Content of %s %s not parsed as a form", (Object[])methodAndType)
+				.containsExactly(entry("q", new String[] {"2"}))
+				;
 			// @formatter:on
 		}
 	}

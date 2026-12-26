@@ -22,6 +22,7 @@
 
 package net.solarnetwork.web.jakarta.security.test;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static net.solarnetwork.security.AuthorizationUtils.AUTHORIZATION_DATE_HEADER_FORMATTER;
 import static net.solarnetwork.web.jakarta.security.AuthenticationData.nullSafeHeaderValue;
 import static net.solarnetwork.web.jakarta.security.AuthenticationUtils.uriEncode;
@@ -36,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import org.apache.commons.codec.binary.Base64;
 import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.Assert;
@@ -59,7 +61,7 @@ import net.solarnetwork.web.jakarta.security.WebConstants;
  * Unit tests for the {@link AuthenticationDataV2} class.
  *
  * @author matt
- * @version 2.0
+ * @version 2.1
  */
 public class AuthenticationDataV2Tests {
 
@@ -676,6 +678,61 @@ public class AuthenticationDataV2Tests {
 				.header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
 				.queryParams(params).build(TEST_PASSWORD);
 		Assert.assertEquals("Builder header equal to manual header", authHeader, builderAuthHeader);
+	}
+
+	@Test
+	public void formContent() throws ServletException, IOException {
+		// GIVEN
+		final String contentType = "application/x-www-form-urlencoded; charset=UTF-8";
+		final String content = "foo=bar&bar=foo+foo";
+		final Instant now = Instant.now();
+		final MockHttpServletRequest request = new ContainerFormHttpServletRequest("POST",
+				"/mock/path/here");
+		request.setContentType(contentType);
+		request.setContent(content.getBytes(UTF_8));
+		request.addParameter("zog", "dog");
+		request.addHeader("Date", AUTHORIZATION_DATE_HEADER_FORMATTER.format(now));
+		request.addHeader(HTTP_HEADER_HOST, TEST_HOST);
+
+		// the form parameters are signed along with the query, and the content as empty
+		request.addHeader(HTTP_HEADER_AUTH,
+				new Snws2AuthorizationBuilder(TEST_AUTH_TOKEN).date(now).host(TEST_HOST)
+						.method(HttpMethod.POST.toString()).path(request.getRequestURI())
+						.header("Content-Type", contentType)
+						.queryParams(Map.of("foo", "bar", "bar", "foo foo", "zog", "dog"))
+						.build(TEST_PASSWORD));
+
+		// THEN
+		verifyRequest(request, TEST_PASSWORD);
+	}
+
+	@Test
+	public void formContent_withDigest() throws ServletException, IOException {
+		// GIVEN
+		final String contentType = "application/x-www-form-urlencoded; charset=UTF-8";
+		final String content = "foo=bar&bar=foo+foo";
+		final String digest = "sha-256=" + Base64.encodeBase64String(DigestUtils.sha256(content));
+		final Instant now = Instant.now();
+		final MockHttpServletRequest request = new ContainerFormHttpServletRequest("POST",
+				"/mock/path/here");
+		request.setContentType(contentType);
+		request.setContent(content.getBytes(UTF_8));
+		request.addParameter("zog", "dog");
+		request.addHeader("Date", AUTHORIZATION_DATE_HEADER_FORMATTER.format(now));
+		request.addHeader(HTTP_HEADER_HOST, TEST_HOST);
+		request.addHeader("Digest", digest);
+
+		// validating the Digest header reads the content before the parameters are resolved,
+		// so only the query parameters are signed, along with the content digest
+		request.addHeader(HTTP_HEADER_AUTH,
+				new Snws2AuthorizationBuilder(TEST_AUTH_TOKEN).date(now).host(TEST_HOST)
+						.method(HttpMethod.POST.toString()).path(request.getRequestURI())
+						.header("Content-Type", contentType).header("Digest", digest)
+						.queryParams(Map.of("zog", "dog")).contentSha256(DigestUtils.sha256(content))
+						.build(TEST_PASSWORD));
+
+		// THEN
+		verifyRequest(request, TEST_PASSWORD);
 	}
 
 	@Test
