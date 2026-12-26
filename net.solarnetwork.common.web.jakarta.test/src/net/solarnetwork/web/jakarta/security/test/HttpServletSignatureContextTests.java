@@ -452,8 +452,7 @@ public class HttpServletSignatureContextTests {
 	@Test
 	public void fieldValues() {
 		// GIVEN
-		given(request.getHeaders("X-SN-Foo"))
-				.willReturn(Collections.enumeration(List.of("one", "two")));
+		given(request.getHeaders("X-SN-Foo")).willReturn(Collections.enumeration(List.of("one", "two")));
 
 		// WHEN
 		final List<String> result = context().fieldValues("X-SN-Foo");
