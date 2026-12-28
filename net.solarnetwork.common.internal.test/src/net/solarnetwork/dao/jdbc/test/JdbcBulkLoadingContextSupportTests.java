@@ -25,6 +25,7 @@ package net.solarnetwork.dao.jdbc.test;
 import static net.solarnetwork.test.EasyMockUtils.assertWith;
 import static org.assertj.core.api.BDDAssertions.from;
 import static org.assertj.core.api.BDDAssertions.then;
+import static org.assertj.core.api.BDDAssertions.thenThrownBy;
 import static org.easymock.EasyMock.expect;
 import static org.easymock.EasyMock.expectLastCall;
 import static org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW;
@@ -41,6 +42,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import net.solarnetwork.dao.BasicBulkLoadingOptions;
@@ -53,7 +55,7 @@ import net.solarnetwork.dao.jdbc.JdbcBulkLoadingContextSupport;
  * Test cases for the {@link JdbcBulkLoadingContextSupport} class.
  *
  * @author matt
- * @version 1.0
+ * @version 1.1
  */
 public class JdbcBulkLoadingContextSupportTests {
 
@@ -67,6 +69,7 @@ public class JdbcBulkLoadingContextSupportTests {
 	private static class TestContext extends JdbcBulkLoadingContextSupport<Integer> {
 
 		private List<Integer> loaded = new ArrayList<>(8);
+		private @Nullable Integer failOn;
 
 		private TestContext(@Nullable PlatformTransactionManager txManager, DataSource dataSource,
 				String sql, LoadingOptions options,
@@ -77,6 +80,9 @@ public class JdbcBulkLoadingContextSupportTests {
 		@Override
 		protected boolean doLoad(Integer entity, PreparedStatement stmt, long index)
 				throws SQLException {
+			if ( entity.equals(failOn) ) {
+				throw new SQLException("Failed on " + entity);
+			}
 			loaded.add(entity);
 			return true;
 		}
@@ -94,6 +100,38 @@ public class JdbcBulkLoadingContextSupportTests {
 	@After
 	public void teardown() {
 		EasyMock.verify(txManager, dataSource, jdbcConnection, jdbcStatement);
+	}
+
+	private void givenBatches(int count) throws SQLException {
+		// start batch transactions
+		final var txDef = new DefaultTransactionDefinition(PROPAGATION_REQUIRES_NEW);
+		expect(txManager.getTransaction(txDef)).andAnswer(() -> new SimpleTransactionStatus())
+				.times(count);
+
+		// get the DB connections, disable auto-commit
+		expect(dataSource.getConnection()).andReturn(jdbcConnection).times(count);
+		jdbcConnection.setAutoCommit(false);
+		expectLastCall().times(count);
+
+		// prepare the load calls
+		expect(jdbcConnection.prepareCall(BULK_LOAD_SQL)).andReturn(jdbcStatement).times(count);
+
+		// close statements
+		expect(jdbcStatement.isClosed()).andReturn(false).times(count);
+		jdbcStatement.close();
+		expectLastCall().times(count);
+
+		// close batch connections
+		jdbcConnection.close();
+		expectLastCall().times(count);
+	}
+
+	private static TransactionStatus completed() {
+		return assertWith(txStatus -> {
+			if ( txStatus instanceof SimpleTransactionStatus txs ) {
+				txs.setCompleted();
+			}
+		});
 	}
 
 	private void replayAll() {
@@ -156,6 +194,118 @@ public class JdbcBulkLoadingContextSupportTests {
 				;
 			// @formatter:on
 		}
+	}
+
+	@Test
+	public void load_batch_countsWhileLoading() throws Exception {
+		// GIVEN
+		final var opts = new BasicBulkLoadingOptions(null, 4, LoadingTransactionMode.BatchTransactions,
+				null);
+		final var data = List.of(1, 2, 3, 4, 5, 6);
+
+		givenBatches(2);
+
+		// commit both batch transactions
+		txManager.commit(completed());
+		expectLastCall().times(2);
+
+		// WHEN
+		replayAll();
+		final List<Long> loadedCounts = new ArrayList<>(8);
+		final List<Long> committedCounts = new ArrayList<>(8);
+		try (TestContext ctx = new TestContext(txManager, dataSource, BULK_LOAD_SQL, opts, null)) {
+			for ( Integer d : data ) {
+				ctx.load(d);
+				loadedCounts.add(ctx.getLoadedCount());
+				committedCounts.add(ctx.getCommittedCount());
+			}
+			ctx.commit();
+			loadedCounts.add(ctx.getLoadedCount());
+			committedCounts.add(ctx.getCommittedCount());
+		}
+
+		// THEN
+		// @formatter:off
+		then(loadedCounts)
+			.as("Loaded count increments with each entity")
+			.containsExactly(1L, 2L, 3L, 4L, 5L, 6L, 6L)
+			;
+		then(committedCounts)
+			.as("Committed count increments only after each batch is committed")
+			.containsExactly(0L, 0L, 0L, 0L, 4L, 4L, 6L)
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void load_batch_failure() throws Exception {
+		// GIVEN
+		final var opts = new BasicBulkLoadingOptions(null, 2, LoadingTransactionMode.BatchTransactions,
+				null);
+
+		givenBatches(3);
+
+		// commit first two batch transactions, roll back the third
+		txManager.commit(completed());
+		expectLastCall().times(2);
+		txManager.rollback(completed());
+
+		// WHEN
+		replayAll();
+		final var ctx = new TestContext(txManager, dataSource, BULK_LOAD_SQL, opts, (t, context) -> {
+			throw new IllegalStateException(t);
+		});
+		try (ctx) {
+			ctx.failOn = 6;
+			for ( Integer d : List.of(1, 2, 3, 4, 5) ) {
+				ctx.load(d);
+			}
+			thenThrownBy(() -> ctx.load(6)).as("Failure passed to exception handler")
+					.isInstanceOf(IllegalStateException.class);
+		}
+
+		// THEN
+		// @formatter:off
+		then(ctx)
+			.as("Loaded count includes the entity of the failed batch")
+			.returns(5L, from(TestContext::getLoadedCount))
+			.as("Committed count does not include the entity of the failed batch")
+			.returns(4L, from(TestContext::getCommittedCount))
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void load_batch_rollback() throws Exception {
+		// GIVEN
+		final var opts = new BasicBulkLoadingOptions(null, 4, LoadingTransactionMode.BatchTransactions,
+				null);
+
+		givenBatches(2);
+
+		// commit first batch transaction, roll back the second
+		txManager.commit(completed());
+		txManager.rollback(completed());
+
+		// WHEN
+		replayAll();
+		final var ctx = new TestContext(txManager, dataSource, BULK_LOAD_SQL, opts, null);
+		try (ctx) {
+			for ( Integer d : List.of(1, 2, 3, 4, 5, 6) ) {
+				ctx.load(d);
+			}
+			ctx.rollback();
+		}
+
+		// THEN
+		// @formatter:off
+		then(ctx)
+			.as("Loaded count reset to the committed batch")
+			.returns(4L, from(TestContext::getLoadedCount))
+			.as("Committed count is that of the committed batch")
+			.returns(4L, from(TestContext::getCommittedCount))
+			;
+		// @formatter:on
 	}
 
 	@Test
@@ -259,6 +409,45 @@ public class JdbcBulkLoadingContextSupportTests {
 				;
 			// @formatter:on
 		}
+	}
+
+	@Test
+	public void load_noTransaction_countsWhileLoading() throws Exception {
+		// GIVEN
+		final var opts = new BasicBulkLoadingOptions(null, null, LoadingTransactionMode.NoTransaction,
+				null);
+
+		// get the DB connection, enable auto-commit
+		expect(dataSource.getConnection()).andReturn(jdbcConnection);
+		jdbcConnection.setAutoCommit(true);
+
+		// prepare the load call
+		expect(jdbcConnection.prepareCall(BULK_LOAD_SQL)).andReturn(jdbcStatement);
+
+		// close statement
+		expect(jdbcStatement.isClosed()).andReturn(false);
+		jdbcStatement.close();
+
+		// close connection
+		jdbcConnection.close();
+
+		// WHEN
+		replayAll();
+		final List<Long> committedCounts = new ArrayList<>(8);
+		try (TestContext ctx = new TestContext(null, dataSource, BULK_LOAD_SQL, opts, null)) {
+			for ( Integer d : List.of(1, 2, 3) ) {
+				ctx.load(d);
+				committedCounts.add(ctx.getCommittedCount());
+			}
+		}
+
+		// THEN
+		// @formatter:off
+		then(committedCounts)
+			.as("Committed count increments with each entity")
+			.containsExactly(1L, 2L, 3L)
+			;
+		// @formatter:on
 	}
 
 }

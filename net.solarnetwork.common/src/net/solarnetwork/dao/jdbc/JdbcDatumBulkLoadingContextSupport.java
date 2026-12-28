@@ -22,6 +22,7 @@
 
 package net.solarnetwork.dao.jdbc;
 
+import static net.solarnetwork.dao.BulkLoadingDao.LoadingTransactionMode.NoTransaction;
 import static net.solarnetwork.dao.BulkLoadingDao.LoadingTransactionMode.TransactionCheckpoints;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -42,7 +43,7 @@ import net.solarnetwork.util.CountTracker;
  * @param <T>
  *        the entity type
  * @author matt
- * @version 1.0
+ * @version 1.1
  * @since 4.36
  */
 public abstract class JdbcDatumBulkLoadingContextSupport<T extends Datum>
@@ -85,7 +86,7 @@ public abstract class JdbcDatumBulkLoadingContextSupport<T extends Datum>
 			} else if ( countTrackerProvider != null ) {
 				loadedCountsBySource = countTrackerProvider.get();
 				loadedCountsBySource.putCount(entity.getSourceId(), 1L);
-				if ( transaction == null ) {
+				if ( options.getTransactionMode() == NoTransaction ) {
 					committedCountsBySource = loadedCountsBySource;
 				}
 			}
@@ -150,7 +151,8 @@ public abstract class JdbcDatumBulkLoadingContextSupport<T extends Datum>
 		if ( loadedCountsBySource != null && ((hasCheckpoint() && transaction != null)
 				|| (batchTransaction() != null && !batchTransaction().isCompleted())
 				|| transaction != null && !transaction.isCompleted()) ) {
-			loadedCountsBySource = committedCountsBySource;
+			loadedCountsBySource = (committedCountsBySource != null ? committedCountsBySource.clone()
+					: null);
 		}
 		super.rollback();
 	}

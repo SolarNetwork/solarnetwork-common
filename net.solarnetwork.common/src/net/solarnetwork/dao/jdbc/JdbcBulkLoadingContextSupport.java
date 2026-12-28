@@ -58,7 +58,7 @@ import net.solarnetwork.dao.BulkLoadingDao.LoadingOptions;
  * @param <T>
  *        the entity type
  * @author matt
- * @version 1.1
+ * @version 1.2
  */
 public abstract class JdbcBulkLoadingContextSupport<T>
 		implements BulkLoadingDao.LoadingContext<T>, SqlProvider {
@@ -223,7 +223,7 @@ public abstract class JdbcBulkLoadingContextSupport<T>
 			}
 			if ( doLoad(entity, getPreparedStatement(), numLoaded) ) {
 				numLoaded++;
-				if ( transaction == null ) {
+				if ( options.getTransactionMode() == NoTransaction ) {
 					numCommitted++;
 				}
 			}

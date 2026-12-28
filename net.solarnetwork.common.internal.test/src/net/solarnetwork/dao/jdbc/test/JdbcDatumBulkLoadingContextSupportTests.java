@@ -48,6 +48,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import net.solarnetwork.dao.BasicBulkLoadingOptions;
@@ -64,7 +65,7 @@ import net.solarnetwork.util.StringLongMapping;
  * Test cases for the {@link JdbcDatumBulkLoadingContextSupport} class.
  *
  * @author matt
- * @version 1.0
+ * @version 1.1
  */
 public class JdbcDatumBulkLoadingContextSupportTests {
 
@@ -363,4 +364,127 @@ public class JdbcDatumBulkLoadingContextSupportTests {
 			// @formatter:on
 		}
 	}
+
+	private static Datum datum(String sourceId) {
+		return new GeneralDatum(1L, sourceId, Instant.now().truncatedTo(ChronoUnit.SECONDS),
+				new DatumSamples(Map.of("watts", randomInt()), null, null));
+	}
+
+	@Test
+	public void load_batch_countsWhileLoading() throws Exception {
+		// GIVEN
+		final var opts = new BasicBulkLoadingOptions(null, 2, LoadingTransactionMode.BatchTransactions,
+				null);
+
+		// start batch transactions
+		final var txDef = new DefaultTransactionDefinition(PROPAGATION_REQUIRES_NEW);
+		expect(txManager.getTransaction(txDef)).andAnswer(() -> new SimpleTransactionStatus()).times(2);
+
+		// get the DB connections, disable auto-commit
+		expect(dataSource.getConnection()).andReturn(jdbcConnection).times(2);
+		jdbcConnection.setAutoCommit(false);
+		expectLastCall().times(2);
+
+		// prepare the load calls
+		expect(jdbcConnection.prepareCall(BULK_LOAD_SQL)).andReturn(jdbcStatement).times(2);
+
+		// commit batch transactions
+		txManager.commit(assertWith(txStatus -> {
+			if ( txStatus instanceof SimpleTransactionStatus txs ) {
+				txs.setCompleted();
+			}
+		}));
+		expectLastCall().times(2);
+
+		// close statements
+		expect(jdbcStatement.isClosed()).andReturn(false).times(2);
+		jdbcStatement.close();
+		expectLastCall().times(2);
+
+		// close batch connections
+		jdbcConnection.close();
+		expectLastCall().times(2);
+
+		// WHEN
+		replayAll();
+		final List<Map<String, ? extends Number>> committedCounts = new ArrayList<>(8);
+		try (TestContext ctx = new TestContext(txManager, dataSource, BULK_LOAD_SQL, opts, null)) {
+			for ( String sourceId : List.of("a", "b", "a") ) {
+				ctx.load(datum(sourceId));
+				committedCounts.add(ctx.committedCountsPerSource());
+			}
+			ctx.commit();
+			committedCounts.add(ctx.committedCountsPerSource());
+		}
+
+		// THEN
+		// @formatter:off
+		then(committedCounts)
+			.as("Committed counts by source change only after each batch is committed")
+			.isEqualTo(List.of(
+				  Map.of()
+				, Map.of()
+				, Map.of("a", 1L, "b", 1L)
+				, Map.of("a", 2L, "b", 1L)
+			))
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void load_checkpoints_continueAfterRollback() throws Exception {
+		// GIVEN
+		final var opts = new BasicBulkLoadingOptions(null, null,
+				LoadingTransactionMode.TransactionCheckpoints, null);
+
+		// start overall transaction
+		final var txDef = new DefaultTransactionDefinition(PROPAGATION_REQUIRES_NEW);
+		final TransactionStatus tx = EasyMock.createNiceMock(TransactionStatus.class);
+		expect(tx.createSavepoint()).andReturn(new Object());
+		EasyMock.replay(tx);
+		expect(txManager.getTransaction(txDef)).andReturn(tx);
+
+		// get the DB connection, disable auto-commit
+		expect(dataSource.getConnection()).andReturn(jdbcConnection);
+		jdbcConnection.setAutoCommit(false);
+
+		// prepare the load call
+		expect(jdbcConnection.prepareCall(BULK_LOAD_SQL)).andReturn(jdbcStatement);
+
+		// not committed, so roll back overall transaction
+		txManager.rollback(tx);
+
+		// close statement
+		expect(jdbcStatement.isClosed()).andReturn(false);
+		jdbcStatement.close();
+
+		// close connection
+		jdbcConnection.close();
+
+		// WHEN
+		replayAll();
+		final TestContext ctx = new TestContext(txManager, dataSource, BULK_LOAD_SQL, opts, null);
+		try (ctx) {
+			ctx.load(datum("a"));
+			ctx.createCheckpoint();
+			ctx.load(datum("b"));
+			ctx.rollback();
+			ctx.load(datum("a"));
+		}
+
+		// THEN
+		// @formatter:off
+		then(ctx)
+			.as("Loaded count is checkpoint plus datum loaded after rollback")
+			.returns(2L, from(TestContext::getLoadedCount))
+			.as("Loaded count by source is checkpoint plus datum loaded after rollback")
+			.returns(Map.of("a", 2L), from(TestContext::loadedCountsPerSource))
+			.as("Committed count is that of the checkpoint")
+			.returns(1L, from(TestContext::getCommittedCount))
+			.as("Committed count by source is that of the checkpoint")
+			.returns(Map.of("a", 1L), from(TestContext::committedCountsPerSource))
+			;
+		// @formatter:on
+	}
+
 }
