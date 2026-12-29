@@ -27,10 +27,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import net.solarnetwork.util.SearchFilter.CompareOperator;
 import net.solarnetwork.util.SearchFilter.LogicOperator;
-import net.solarnetwork.util.SearchFilter.VisitorCallback;
 
 /**
  * Match search filter against a nested map using paths for filter keys.
@@ -63,11 +63,29 @@ import net.solarnetwork.util.SearchFilter.VisitorCallback;
  * </p>
  *
  * <p>
+ * Property values are compared with filter values like this:
+ * </p>
+ *
+ * <ul>
+ * <li>An equal comparison matches the same text, number, or boolean. For
+ * example <code>(/pow=2)</code> matches both the number 2 and the text
+ * "2".</li>
+ * <li>A not equal comparison matches a property that exists and is not
+ * equal.</li>
+ * <li>The less than and greater than comparisons compare numbers with a filter
+ * value that is a number, and otherwise compare numbers and text as text.</li>
+ * <li>The substring comparisons match text only.</li>
+ * <li>The approximate comparison matches a regular expression anywhere in the
+ * property value.</li>
+ * <li>A list matches if any of its elements match.</li>
+ * </ul>
+ *
+ * <p>
  * Originally ported from the JavaScript <code>objectPathMatcher</code> class.
  * </p>
  *
  * @author matt
- * @version 1.1
+ * @version 1.2
  * @since 1.67
  */
 public class MapPathMatcher {
@@ -141,8 +159,8 @@ public class MapPathMatcher {
 		if ( root == null || filter == null ) {
 			return false;
 		}
-		Evaluator eval = new Evaluator();
-		return eval.evaluateFilter(root, filter);
+		final Boolean result = evaluate(root, filter);
+		return (result != null && result);
 	}
 
 	private static interface EvalCallback {
@@ -204,7 +222,7 @@ public class MapPathMatcher {
 					val = me.getValue();
 
 					// check if prop after ** exists
-					if ( prop.equals(pathTokens.get(i + 1)) && val != null
+					if ( prop.equals(pathTokens.get(i + 1))
 							&& ((!(val instanceof Map<?, ?>) && i + 1 == end)
 									|| ((val instanceof Map<?, ?>) && i + 1 < end)) ) {
 						if ( !(val instanceof Map<?, ?>) && i + 1 == end ) {
@@ -250,7 +268,8 @@ public class MapPathMatcher {
 				}
 				break;
 			} else if ( i == end ) {
-				if ( !handleCallbackValue(obj.get(pathToken), currPath, callback) ) {
+				if ( obj.containsKey(pathToken)
+						&& !handleCallbackValue(obj.get(pathToken), currPath, callback) ) {
 					return false;
 				}
 			} else if ( obj.get(pathToken) instanceof Map<?, ?> ) {
@@ -263,220 +282,113 @@ public class MapPathMatcher {
 		return true;
 	}
 
-	private static class StackObj {
-
-		private final LogicOperator op;
-		private final SearchFilter node;
-		private boolean result;
-
-		private StackObj(LogicOperator op, boolean result, SearchFilter node) {
-			super();
-			this.op = op;
-			this.result = result;
-			this.node = node;
+	/**
+	 * Evaluate a filter.
+	 *
+	 * @param obj
+	 *        the map to evaluate the filter on
+	 * @param filter
+	 *        the filter
+	 * @return the result, or {@code null} if the filter does not have any
+	 *         conditions
+	 */
+	private static @Nullable Boolean evaluate(Map<String, ?> obj, SearchFilter filter) {
+		final Map<String, ?> conditions = filter.getFilter();
+		if ( conditions == null ) {
+			return null;
 		}
+		final LogicOperator op = filter.getLogicOperator();
+		Boolean result = null;
+		for ( Map.Entry<String, ?> me : conditions.entrySet() ) {
+			final Boolean match = (me.getValue() instanceof SearchFilter child ? evaluate(obj, child)
+					: Boolean.valueOf(evaluateComparison(obj, me.getKey(), filter.getCompareOperator(),
+							me.getValue())));
+			if ( match == null ) {
+				continue;
+			}
+			result = match;
+			if ( match.booleanValue() == (op == LogicOperator.OR) ) {
+				// one match is enough for OR, and one mismatch for AND and NOT
+				break;
+			}
+		}
+		return (result != null && op == LogicOperator.NOT ? Boolean.valueOf(!result) : result);
 	}
 
-	private static class Evaluator {
+	private static boolean evaluateComparison(Map<String, ?> obj, String path, CompareOperator op,
+			@Nullable Object filterValue) {
+		// in case of wildcard path, only keep looking for more path matches if we haven't found a value match
+		return !walkObjectPathValues(obj, Arrays.asList(path.split("/")),
+				(currPath, value) -> !isMatch(value, op, filterValue));
+	}
 
-		private final List<StackObj> logicStack = new ArrayList<>();
-		private int stackIdx = -1;
-		private int logicStackSatisfiedIdx = -1; // index in logicStack of OR that has been satisfied
-		private LogicOperator currLogicOp = LogicOperator.AND; // default is AND for simple filters
-		private boolean foundMatch = false;
-
-		private boolean shortCircuitIfPossible(boolean match) {
-			boolean keepWalking = true;
-			if ( currLogicOp == LogicOperator.AND ) {
-				if ( !match ) {
-					if ( stackIdx >= 0 ) {
-						logicStack.get(stackIdx).result = false;
-					}
-					if ( stackIdx < 1 ) {
-						// top-level AND has failed; all done
-						foundMatch = false;
-						keepWalking = false;
-					} else {
-						logicStackSatisfiedIdx = stackIdx;
-					}
-				} else if ( stackIdx < 0 ) {
-					foundMatch = true;
-				} else {
-					logicStack.get(stackIdx).result = true;
-				}
-			} else if ( currLogicOp == LogicOperator.OR ) {
-				if ( match ) {
-					if ( stackIdx >= 0 ) {
-						logicStack.get(stackIdx).result = true;
-					}
-					if ( stackIdx < 1 ) {
-						// top-level OR has matched; all done
-						foundMatch = true;
-						keepWalking = false;
-					} else {
-						logicStackSatisfiedIdx = stackIdx;
-					}
-				}
-			} else if ( currLogicOp == LogicOperator.NOT ) {
-				if ( stackIdx >= 0 ) {
-					logicStack.get(stackIdx).result = !match;
-				}
-				if ( stackIdx < 1 ) {
-					// top-level NOT has matched; all done
-					foundMatch = !match;
-					keepWalking = false;
-					//} else {
-					//	logicStackSatisfiedIdx = stackIdx;
-				}
-
-			}
-			return !keepWalking;
+	private static boolean isMatch(@Nullable Object value, CompareOperator op,
+			@Nullable Object filterValue) {
+		if ( op == CompareOperator.PRESENT ) {
+			return (value != null);
+		} else if ( filterValue == null ) {
+			return false;
+		} else if ( op == CompareOperator.NOT_EQUAL ) {
+			return !isEqual(value, filterValue);
+		} else if ( value == null ) {
+			return false;
 		}
+		return switch (op) {
+			case EQUAL -> isEqual(value, filterValue);
+			case APPROX -> Pattern.compile(filterValue.toString()).matcher(value.toString()).find();
+			case SUBSTRING -> (value instanceof String s && s.contains(filterValue.toString()));
+			case SUBSTRING_AT_START -> (value instanceof String s
+					&& s.startsWith(filterValue.toString()));
+			case LESS_THAN, LESS_THAN_EQUAL, GREATER_THAN, GREATER_THAN_EQUAL -> isOrdered(value, op,
+					filterValue);
+			default -> false;
+		};
+	}
 
-		private boolean evaluateFilter(Map<String, ?> obj, SearchFilter filter) {
-			filter.walk(new VisitorCallback() {
+	private static boolean isEqual(@Nullable Object value, Object filterValue) {
+		if ( value == null ) {
+			return false;
+		} else if ( value.equals(filterValue) ) {
+			return true;
+		} else if ( value instanceof Number n ) {
+			final Integer c = compareNumber(n, filterValue);
+			return (c != null && c == 0);
+		}
+		return ((value instanceof String || value instanceof Boolean)
+				&& value.toString().equals(filterValue.toString()));
+	}
 
-				@Override
-				public boolean visit(SearchFilter node, @Nullable SearchFilter parent) {
-					boolean match = false;
-					if ( parent != null ) {
-						if ( parent != logicStack.get(stackIdx).node ) {
-							while ( stackIdx >= 0 ) {
-								StackObj o = logicStack.get(stackIdx);
-								if ( stackIdx + 1 < logicStack.size() ) {
-									currLogicOp = o.op;
-									if ( shortCircuitIfPossible(logicStack.get(stackIdx + 1).result) ) {
-										return false;
-									}
-								}
-								if ( o.node == parent ) {
-									break;
-								}
-								stackIdx -= 1;
-							}
+	private static boolean isOrdered(Object value, CompareOperator op, Object filterValue) {
+		Integer c = null;
+		if ( value instanceof Number n ) {
+			c = compareNumber(n, filterValue);
+		} else if ( !(value instanceof String) ) {
+			return false;
+		}
+		if ( c == null ) {
+			// compare as simple strings
+			c = value.toString().compareTo(filterValue.toString());
+		}
+		return switch (op) {
+			case LESS_THAN -> c < 0;
+			case LESS_THAN_EQUAL -> c <= 0;
+			case GREATER_THAN -> c > 0;
+			case GREATER_THAN_EQUAL -> c >= 0;
+			default -> false;
+		};
+	}
 
-							// trim the stack to the current parent
-							while ( logicStack.size() > stackIdx + 1 ) {
-								logicStack.remove(logicStack.size() - 1);
-							}
-
-							if ( stackIdx < 0 ) {
-								return false;
-							}
-
-							// if we've popped back before a satisfied condition, reset that index
-							if ( logicStackSatisfiedIdx > stackIdx ) {
-								logicStackSatisfiedIdx = -1;
-							}
-						}
-					}
-					if ( node.hasNestedFilter() ) {
-						// new logic grouping
-						logicStack.add(new StackObj(node.getLogicOperator(), false, node));
-						currLogicOp = node.getLogicOperator();
-						stackIdx += 1;
-					} else if ( logicStackSatisfiedIdx == -1 && node.filter != null ) {
-						for ( final Map.Entry<String, ?> me : node.filter.entrySet() ) {
-							boolean r = walkObjectPathValues(obj, Arrays.asList(me.getKey().split("/")),
-									new EvalCallback() {
-
-										private boolean isComparableOp(CompareOperator op) {
-											return (op == CompareOperator.LESS_THAN
-													|| op == CompareOperator.LESS_THAN_EQUAL
-													|| op == CompareOperator.GREATER_THAN
-													|| op == CompareOperator.GREATER_THAN_EQUAL);
-										}
-
-										@SuppressWarnings({ "rawtypes", "unchecked" })
-										private boolean matchAsComparable(Object objValue,
-												Object pathValue, CompareOperator op) {
-											Comparable l = null;
-											Comparable r = null;
-											try {
-												BigDecimal objNumber = NumberUtils
-														.bigDecimalForNumber((Number) objValue);
-												BigDecimal pathNumber = new BigDecimal(
-														pathValue.toString());
-												l = objNumber;
-												r = pathNumber;
-											} catch ( NumberFormatException e ) {
-												// compare as simple strings
-												l = objValue.toString();
-												r = pathValue.toString();
-											}
-											if ( l != null && r != null ) {
-												switch (op) {
-													case LESS_THAN:
-														return l.compareTo(r) < 0;
-
-													case LESS_THAN_EQUAL:
-														return l.compareTo(r) <= 0;
-
-													case GREATER_THAN:
-														return l.compareTo(r) > 0;
-
-													case GREATER_THAN_EQUAL:
-														return l.compareTo(r) >= 0;
-
-													default:
-														// should not be here
-												}
-											}
-											return false;
-										}
-
-										@Override
-										public boolean isMatch(List<String> currPath,
-												@Nullable Object value) {
-											boolean match = false;
-											if ( node.getCompareOperator() == CompareOperator.EQUAL ) {
-												if ( value != null && value.equals(me.getValue()) ) {
-													match = true;
-												}
-											} else if ( node
-													.getCompareOperator() == CompareOperator.APPROX ) {
-												if ( value != null && value.toString()
-														.matches(me.getValue().toString()) ) {
-													match = true;
-												}
-											} else if ( node
-													.getCompareOperator() == CompareOperator.PRESENT ) {
-												if ( value != null ) {
-													match = true;
-												}
-											} else if ( isComparableOp(node.getCompareOperator()) ) {
-												if ( value != null && matchAsComparable(value,
-														me.getValue(), node.getCompareOperator()) ) {
-													match = true;
-												}
-											}
-											// in case of wildcard path, only keep looking for more path matches if we haven't found a value match
-											return !match;
-										}
-
-									});
-							match = !r;
-							if ( shortCircuitIfPossible(match) ) {
-								return false;
-							}
-						}
-					}
-					return true;
-				}
-			});
-
-			if ( logicStack.size() > 0 ) {
-				foundMatch = logicStack.get(stackIdx).result;
-
-				// apply higher-stack NOT operators
-				for ( int i = stackIdx - 1; i >= 0; i-- ) {
-					if ( logicStack.get(i).op == LogicOperator.NOT ) {
-						foundMatch = !foundMatch;
-					}
-				}
-			}
-
-			return foundMatch;
+	/**
+	 * Compare a number with a filter value.
+	 *
+	 * @return the comparison result, or {@code null} if either value cannot be
+	 *         represented as a decimal number
+	 */
+	private static @Nullable Integer compareNumber(Number value, Object filterValue) {
+		try {
+			return new BigDecimal(value.toString()).compareTo(new BigDecimal(filterValue.toString()));
+		} catch ( NumberFormatException e ) {
+			return null;
 		}
 	}
 
