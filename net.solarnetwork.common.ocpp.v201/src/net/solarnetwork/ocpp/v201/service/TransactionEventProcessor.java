@@ -64,7 +64,7 @@ import ocpp.v201.UnitOfMeasure;
  * Process {@link TransactionEventRequest} action messages.
  *
  * @author matt
- * @version 1.1
+ * @version 1.2
  */
 public class TransactionEventProcessor
 
@@ -205,22 +205,26 @@ public class TransactionEventProcessor
 	protected void processUpdateTransaction(final ActionMessage<TransactionEventRequest> message,
 			final ActionMessageResultHandler<TransactionEventRequest, TransactionEventResponse> resultHandler,
 			final ChargePointIdentity chargePointId, final TransactionEventRequest request) {
-		final EVSE evse = request.getEvse();
-
-		List<MeterValue> values = request.getMeterValue();
-		List<net.solarnetwork.ocpp.domain.SampledValue> newReadings = new ArrayList<>();
+		final List<MeterValue> values = request.getMeterValue();
 		if ( values != null && !values.isEmpty() ) {
-			for ( MeterValue mv : values ) {
-				mv.getSampledValue().stream().map(v -> {
-					return OcppUtils.sampledValue(null, mv.getTimestamp(), v);
-				}).forEach(newReadings::add);
+			final Transaction tx = request.getTransactionInfo();
+			final ChargeSession session = (tx != null && tx.getTransactionId() != null
+					? chargeSessionManager.getActiveChargingSession(chargePointId, tx.getTransactionId())
+					: null);
+			final List<net.solarnetwork.ocpp.domain.SampledValue> newReadings = sampledValues(
+					session != null ? session.getId() : null, values);
+			if ( newReadings != null ) {
+				// the EVSE is only required in the first event of a transaction
+				final EVSE evse = request.getEvse();
+				final Integer evseId = (evse != null ? evse.getId() : null);
+				final Integer connectorId = (evse != null ? evse.getConnectorId() : null);
+				log.info(
+						"Saving charge point {} EVSE {} connector {} readings for session {} (txId {}): {}",
+						chargePointId, evseId, connectorId, session,
+						tx != null ? tx.getTransactionId() : null, newReadings);
+				chargeSessionManager.addChargingSessionReadings(chargePointId, evseId, connectorId,
+						newReadings);
 			}
-		}
-		if ( !newReadings.isEmpty() ) {
-			log.info("Saving charge point {} EVSE {} connector {} readings: {}", chargePointId,
-					evse.getId(), evse.getConnectorId(), newReadings);
-			chargeSessionManager.addChargingSessionReadings(chargePointId, evse.getId(),
-					evse.getConnectorId(), newReadings);
 		}
 
 		IdTokenInfo tagInfo = new IdTokenInfo(AuthorizationStatusEnum.ACCEPTED);

@@ -23,15 +23,16 @@
 package net.solarnetwork.ocpp.v201.service.tests;
 
 import static java.util.Arrays.asList;
+import static java.util.Arrays.stream;
 import static java.util.Collections.singletonList;
 import static org.easymock.EasyMock.anyObject;
 import static org.easymock.EasyMock.capture;
 import static org.easymock.EasyMock.eq;
 import static org.easymock.EasyMock.expect;
+import static org.easymock.EasyMock.isNull;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasSize;
-import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.sameInstance;
@@ -85,7 +86,7 @@ import ocpp.v201.UnitOfMeasure;
  * Test cases for the {@link TransactionEventProcessor} class.
  * 
  * @author matt
- * @version 1.0
+ * @version 1.1
  */
 public class TransactionEventProcessorTests {
 
@@ -234,6 +235,10 @@ public class TransactionEventProcessorTests {
 		int evseId = 1;
 		int connectorId = 2;
 
+		ChargeSession session = new ChargeSession(UUID.randomUUID(), Instant.now(), idTag, 1L, evseId,
+				connectorId, txId);
+		expect(chargeSessionManager.getActiveChargingSession(clientId, txId)).andReturn(session);
+
 		Capture<Iterable<net.solarnetwork.ocpp.domain.SampledValue>> readingsCaptor = Capture
 				.newInstance();
 		chargeSessionManager.addChargingSessionReadings(eq(clientId), eq(evseId), eq(connectorId),
@@ -297,7 +302,7 @@ public class TransactionEventProcessorTests {
 		assertThat("2 sampeld value entities created", txData, hasSize(2));
 		for ( int i = 0; i < 2; i++ ) {
 			net.solarnetwork.ocpp.domain.SampledValue sve = txData.get(i);
-			assertThat("Session ID not available " + i, sve.getSessionId(), is(nullValue()));
+			assertThat("Session ID populated " + i, sve.getSessionId(), equalTo(session.getId()));
 			assertThat("Timestatmp " + i, sve.getTimestamp(), equalTo(mv.getTimestamp()));
 			assertThat("Reading context translated " + i, sve.getContext(),
 					equalTo(net.solarnetwork.ocpp.domain.ReadingContext.SamplePeriodic));
@@ -317,6 +322,105 @@ public class TransactionEventProcessorTests {
 				assertThat("Value copied 1", sve.getValue(), equalTo("3000"));
 			}
 		}
+	}
+
+	private static TransactionEventRequest updateRequest(String txId, Double... values) {
+		TransactionEventRequest req = new TransactionEventRequest(TransactionEventEnum.UPDATED,
+				Instant.now(), TriggerReasonEnum.METER_VALUE_PERIODIC, 1, new Transaction(txId));
+		if ( values.length > 0 ) {
+			req.setMeterValue(singletonList(new MeterValue(
+					stream(values).map(SampledValue::new).collect(Collectors.toList()), Instant.now())));
+		}
+		return req;
+	}
+
+	private void processAccepted(ChargePointIdentity clientId, TransactionEventRequest req)
+			throws InterruptedException {
+		CountDownLatch l = new CountDownLatch(1);
+		processor.processActionMessage(new BasicActionMessage<>(clientId, Action.TransactionEvent, req),
+				(msg, res, err) -> {
+					assertThat("No error", err, nullValue());
+					assertThat("Result tag status", res.getIdTokenInfo().getStatus(),
+							equalTo(AuthorizationStatusEnum.ACCEPTED));
+					l.countDown();
+					return true;
+				});
+		assertThat("Result handler invoked", l.await(1, TimeUnit.SECONDS), equalTo(true));
+	}
+
+	/**
+	 * The EVSE is only required in the first event of a transaction.
+	 */
+	@Test
+	public void update_withoutEvse() throws InterruptedException {
+		// GIVEN
+		ChargePointIdentity clientId = createClientId();
+		String txId = UUID.randomUUID().toString();
+
+		ChargeSession session = new ChargeSession(UUID.randomUUID(), Instant.now(), "foo", 1L, 2, 1,
+				txId);
+		expect(chargeSessionManager.getActiveChargingSession(clientId, txId)).andReturn(session);
+
+		Capture<Iterable<net.solarnetwork.ocpp.domain.SampledValue>> readingsCaptor = Capture
+				.newInstance();
+		chargeSessionManager.addChargingSessionReadings(eq(clientId), isNull(), isNull(),
+				capture(readingsCaptor));
+
+		// WHEN
+		replayAll();
+		processAccepted(clientId, updateRequest(txId, 1.0, 2.0));
+
+		// THEN
+		assertThat("Session ID populated",
+				StreamSupport.stream(readingsCaptor.getValue().spliterator(), false)
+						.map(net.solarnetwork.ocpp.domain.SampledValue::getSessionId).collect(
+								Collectors.toList()),
+				equalTo(asList(session.getId(), session.getId())));
+	}
+
+	/**
+	 * The session might have ended already, for example when a charger sends
+	 * events it could not send before.
+	 */
+	@Test
+	public void update_withoutSession() throws InterruptedException {
+		// GIVEN
+		ChargePointIdentity clientId = createClientId();
+		String txId = UUID.randomUUID().toString();
+
+		expect(chargeSessionManager.getActiveChargingSession(clientId, txId)).andReturn(null);
+
+		Capture<Iterable<net.solarnetwork.ocpp.domain.SampledValue>> readingsCaptor = Capture
+				.newInstance();
+		chargeSessionManager.addChargingSessionReadings(eq(clientId), eq(2), eq(1),
+				capture(readingsCaptor));
+
+		// WHEN
+		replayAll();
+		TransactionEventRequest req = updateRequest(txId, 1.0);
+		EVSE evse = new EVSE(2);
+		evse.setConnectorId(1);
+		req.setEvse(evse);
+		processAccepted(clientId, req);
+
+		// THEN
+		assertThat("Reading kept, without session ID",
+				StreamSupport.stream(readingsCaptor.getValue().spliterator(), false)
+						.map(net.solarnetwork.ocpp.domain.SampledValue::getSessionId)
+						.collect(Collectors.toList()),
+				equalTo(singletonList(null)));
+	}
+
+	@Test
+	public void update_withoutMeterValues() throws InterruptedException {
+		// GIVEN
+		ChargePointIdentity clientId = createClientId();
+
+		// WHEN
+		replayAll();
+		processAccepted(clientId, updateRequest(UUID.randomUUID().toString()));
+
+		// THEN (no session looked up, no readings added)
 	}
 
 	@Test
