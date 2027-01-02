@@ -46,7 +46,7 @@ import net.solarnetwork.security.http.sig.HttpSignatureFields;
  * </p>
  *
  * @author matt
- * @version 1.0
+ * @version 1.1
  * @since 4.53
  */
 public class HttpSignatureAuthenticationEntryPoint extends SecurityTokenAuthenticationEntryPoint {
@@ -103,6 +103,7 @@ public class HttpSignatureAuthenticationEntryPoint extends SecurityTokenAuthenti
 		headers.put("Access-Control-Expose-Headers",
 				HttpSignatureFields.ACCEPT_SIGNATURE_HEADER
 				+ ", " + WebConstants.HEADER_DATE
+				+ ", " + WebConstants.HEADER_ERROR_MESSAGE
 		);
 		// @formatter:on
 		return headers;

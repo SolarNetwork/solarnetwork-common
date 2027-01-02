@@ -46,7 +46,7 @@ import net.solarnetwork.web.jakarta.domain.Response;
  * Entry point for SolarNetworkWS authentication.
  *
  * @author matt
- * @version 1.1
+ * @version 1.2
  * @since 3.3
  */
 public class SecurityTokenAuthenticationEntryPoint
@@ -102,13 +102,7 @@ public class SecurityTokenAuthenticationEntryPoint
 		}
 		response.setStatus(statusCode);
 		response.addHeader(WebConstants.HEADER_ERROR_MESSAGE, authException.getMessage());
-		if ( httpHeaders != null ) {
-			for ( Map.Entry<String, String> me : httpHeaders.entrySet() ) {
-				if ( response.getHeader(me.getKey()) == null ) {
-					response.addHeader(me.getKey(), me.getValue());
-				}
-			}
-		}
+		addHttpHeaders(response);
 
 		if ( handleWithResolver(request, response, authException) ) {
 			return;
@@ -125,6 +119,7 @@ public class SecurityTokenAuthenticationEntryPoint
 	@Override
 	public void handle(HttpServletRequest request, HttpServletResponse response,
 			AccessDeniedException accessDeniedException) throws IOException, ServletException {
+		addHttpHeaders(response);
 		if ( handleWithResolver(request, response, accessDeniedException) ) {
 			return;
 		}
@@ -148,10 +143,33 @@ public class SecurityTokenAuthenticationEntryPoint
 	 */
 	public void handleTransientResourceException(HttpServletRequest request,
 			HttpServletResponse response, Exception exception) throws IOException, ServletException {
+		addHttpHeaders(response);
 		if ( handleWithResolver(request, response, exception) ) {
 			return;
 		}
 		response.sendError(HttpStatus.TOO_MANY_REQUESTS.value(), "Try again later.");
+	}
+
+	/**
+	 * Add the configured HTTP headers to a response, if not already set.
+	 *
+	 * <p>
+	 * Without the CORS headers, a browser does not let a client read the
+	 * response, so the client would not know why the request was refused.
+	 * </p>
+	 *
+	 * @param response
+	 *        the response to add the headers to
+	 */
+	private void addHttpHeaders(HttpServletResponse response) {
+		if ( httpHeaders == null ) {
+			return;
+		}
+		for ( Map.Entry<String, String> me : httpHeaders.entrySet() ) {
+			if ( response.getHeader(me.getKey()) == null ) {
+				response.addHeader(me.getKey(), me.getValue());
+			}
+		}
 	}
 
 	private boolean handleWithResolver(HttpServletRequest request, HttpServletResponse response,

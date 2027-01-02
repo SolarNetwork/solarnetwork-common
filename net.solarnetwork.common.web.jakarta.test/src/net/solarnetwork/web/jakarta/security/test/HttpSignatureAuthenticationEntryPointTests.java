@@ -30,12 +30,15 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.mock;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.Before;
 import org.junit.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.servlet.HandlerExceptionResolver;
@@ -53,7 +56,7 @@ import net.solarnetwork.web.jakarta.security.WebConstants;
  * Test cases for the {@link HttpSignatureAuthenticationEntryPoint} class.
  *
  * @author matt
- * @version 1.0
+ * @version 1.1
  */
 @SuppressWarnings("static-access")
 public class HttpSignatureAuthenticationEntryPointTests {
@@ -220,6 +223,8 @@ public class HttpSignatureAuthenticationEntryPointTests {
 		and.then(response.getHeader("Access-Control-Expose-Headers"))
 			.as("Accept-Signature is exposed, so a browser client can read what is expected of it")
 			.contains(HttpSignatureFields.ACCEPT_SIGNATURE_HEADER)
+			.as("The error message is exposed, so a browser client can read why it was refused")
+			.contains(WebConstants.HEADER_ERROR_MESSAGE)
 			;
 		// @formatter:on
 	}
@@ -283,6 +288,88 @@ public class HttpSignatureAuthenticationEntryPointTests {
 		and.then(response.getContentAsString())
 			.as("A resolver that declines the exception leaves the JSON response to be written")
 			.contains(authException.getMessage())
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void handle_corsHeaders() throws IOException, ServletException {
+		// WHEN
+		entryPoint.handle(request, response, new AccessDeniedException("Access Denied"));
+
+		// THEN
+		// @formatter:off
+		and.then(response.getStatus())
+			.as("Status is forbidden")
+			.isEqualTo(403)
+			;
+		and.then(response.getHeader("Access-Control-Allow-Origin"))
+			.as("Any origin may read the response, as for an unauthorized one")
+			.isEqualTo("*")
+			;
+		and.then(response.getHeader(HttpHeaders.WWW_AUTHENTICATE))
+			.as("No authentication is asked for, as the actor is known")
+			.isNull()
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void handle_corsHeadersNotOverwritten() throws IOException, ServletException {
+		// GIVEN
+		response.addHeader("Access-Control-Allow-Origin", "https://example.com");
+
+		// WHEN
+		entryPoint.handle(request, response, new AccessDeniedException("Access Denied"));
+
+		// THEN
+		// @formatter:off
+		and.then(response.getHeaders("Access-Control-Allow-Origin"))
+			.as("A CORS header the application already set is authoritative")
+			.containsExactly("https://example.com")
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void handle_handledByResolver() throws IOException, ServletException {
+		// GIVEN
+		final AccessDeniedException denied = new AccessDeniedException("Access Denied");
+		final HandlerExceptionResolver resolver = mock(HandlerExceptionResolver.class);
+		entryPoint.setHandlerExceptionResolver(resolver);
+		final List<String> allowOrigin = new ArrayList<>(1);
+		given(resolver.resolveException(any(), any(), any(), any())).willAnswer(invocation -> {
+			allowOrigin.add(response.getHeader("Access-Control-Allow-Origin"));
+			return new ModelAndView();
+		});
+
+		// WHEN
+		entryPoint.handle(request, response, denied);
+
+		// THEN
+		then(resolver).should().resolveException(same(request), same(response), isNull(), same(denied));
+		// @formatter:off
+		and.then(allowOrigin)
+			.as("The headers are set before the resolver writes the response")
+			.containsExactly("*")
+			;
+		// @formatter:on
+	}
+
+	@Test
+	public void handleTransientResourceException_corsHeaders() throws IOException, ServletException {
+		// WHEN
+		entryPoint.handleTransientResourceException(request, response, new RuntimeException("Busy"));
+
+		// THEN
+		// @formatter:off
+		and.then(response.getStatus())
+			.as("Status asks to try again later")
+			.isEqualTo(429)
+			;
+		and.then(response.getHeader("Access-Control-Allow-Origin"))
+			.as("Any origin may read the response, as for an unauthorized one")
+			.isEqualTo("*")
 			;
 		// @formatter:on
 	}
